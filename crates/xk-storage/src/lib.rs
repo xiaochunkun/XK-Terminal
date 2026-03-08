@@ -1,0 +1,256 @@
+//! XK-Terminal 数据持久化（配置/连接/密钥链）
+
+pub mod config;
+pub mod secret;
+
+pub use config::StorageService;
+pub use secret::{PlainTextSecretStore, SecretStore};
+#[cfg(windows)]
+pub use secret::WindowsSecretStore;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+    use xk_protocol::{
+        AppConfig, AppSettings, AiConfig, ConnectionConfig,
+        Group, Protocol,
+    };
+
+    fn make_test_service() -> (StorageService, TempDir) {
+        let tmp = TempDir::new().unwrap();
+        let svc = StorageService::new(tmp.path().to_path_buf());
+        (svc, tmp)
+    }
+
+    #[test]
+    fn load_default_when_missing() {
+        let (svc, _tmp) = make_test_service();
+        let cfg = svc.load_config().unwrap();
+        assert!(cfg.connections.is_empty());
+        assert!(cfg.groups.is_empty());
+        assert!(cfg.tunnels.is_empty());
+    }
+
+    #[test]
+    fn save_and_load_config_roundtrip() {
+        let (svc, _tmp) = make_test_service();
+
+        let mut cfg = AppConfig::default();
+        cfg.connections.push(ConnectionConfig {
+            id: "conn1".into(),
+            name: "Test SSH".into(),
+            protocol: Protocol::Ssh,
+            host: "192.168.1.1".into(),
+            port: 22,
+            username: "root".into(),
+            auth_ref: "conn1_pwd".into(),
+            group_id: None,
+            tag_color: Some(1),
+            jump_host: None,
+            tunnels: vec![],
+            created_at: 1000,
+            updated_at: 1000,
+        });
+        cfg.groups.push(Group {
+            id: "g1".into(),
+            name: "Production".into(),
+            collapsed: false,
+        });
+
+        svc.save_config(&cfg).unwrap();
+        let loaded = svc.load_config().unwrap();
+
+        assert_eq!(loaded.connections.len(), 1);
+        assert_eq!(loaded.connections[0].name, "Test SSH");
+        assert_eq!(loaded.groups.len(), 1);
+        assert_eq!(loaded.groups[0].name, "Production");
+    }
+
+    #[test]
+    fn save_and_delete_connection() {
+        let (svc, _tmp) = make_test_service();
+
+        let conn = ConnectionConfig {
+            id: "c1".into(),
+            name: "Server A".into(),
+            protocol: Protocol::Local,
+            host: String::new(),
+            port: 0,
+            username: String::new(),
+            auth_ref: String::new(),
+            group_id: None,
+            tag_color: None,
+            jump_host: None,
+            tunnels: vec![],
+            created_at: 0,
+            updated_at: 0,
+        };
+        svc.save_connection(conn).unwrap();
+        assert_eq!(svc.load_connections().unwrap().len(), 1);
+
+        svc.delete_connection("c1").unwrap();
+        assert_eq!(svc.load_connections().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn update_existing_connection() {
+        let (svc, _tmp) = make_test_service();
+
+        let conn = ConnectionConfig {
+            id: "c1".into(),
+            name: "Old Name".into(),
+            protocol: Protocol::Ssh,
+            host: "1.2.3.4".into(),
+            port: 22,
+            username: "user".into(),
+            auth_ref: String::new(),
+            group_id: None,
+            tag_color: None,
+            jump_host: None,
+            tunnels: vec![],
+            created_at: 0,
+            updated_at: 0,
+        };
+        svc.save_connection(conn).unwrap();
+
+        let updated = ConnectionConfig {
+            id: "c1".into(),
+            name: "New Name".into(),
+            protocol: Protocol::Ssh,
+            host: "1.2.3.4".into(),
+            port: 22,
+            username: "user".into(),
+            auth_ref: String::new(),
+            group_id: None,
+            tag_color: None,
+            jump_host: None,
+            tunnels: vec![],
+            created_at: 0,
+            updated_at: 100,
+        };
+        svc.save_connection(updated).unwrap();
+
+        let conns = svc.load_connections().unwrap();
+        assert_eq!(conns.len(), 1);
+        assert_eq!(conns[0].name, "New Name");
+    }
+
+    #[test]
+    fn save_and_load_settings() {
+        let (svc, _tmp) = make_test_service();
+
+        let settings = AppSettings {
+            ai: AiConfig {
+                endpoint: "https://custom.api".into(),
+                model: "gpt-4".into(),
+                api_key_ref: "my_key".into(),
+                max_tokens: 2048,
+                temperature: 0.5,
+            },
+            never_ask_shortcut: true,
+        };
+        svc.save_settings(settings).unwrap();
+
+        let loaded = svc.load_settings().unwrap();
+        assert_eq!(loaded.ai.endpoint, "https://custom.api");
+        assert!(loaded.never_ask_shortcut);
+    }
+
+    #[test]
+    fn secret_store_crud() {
+        let tmp = TempDir::new().unwrap();
+        let store = PlainTextSecretStore::new(
+            &tmp.path().to_path_buf(),
+        );
+
+        // 初始为空
+        assert_eq!(store.get("key1").unwrap(), None);
+
+        // set + get
+        store.set("key1", "password123").unwrap();
+        assert_eq!(
+            store.get("key1").unwrap(),
+            Some("password123".into()),
+        );
+
+        // 覆盖
+        store.set("key1", "newpass").unwrap();
+        assert_eq!(
+            store.get("key1").unwrap(),
+            Some("newpass".into()),
+        );
+
+        // delete
+        store.delete("key1").unwrap();
+        assert_eq!(store.get("key1").unwrap(), None);
+    }
+
+    #[test]
+    fn save_and_load_groups() {
+        let (svc, _tmp) = make_test_service();
+
+        let groups = vec![
+            Group { id: "g1".into(), name: "Dev".into(), collapsed: false },
+            Group { id: "g2".into(), name: "Prod".into(), collapsed: true },
+        ];
+        svc.save_groups(groups).unwrap();
+
+        let loaded = svc.load_groups().unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[1].name, "Prod");
+        assert!(loaded[1].collapsed);
+    }
+
+    #[cfg(windows)]
+    mod windows_secret_tests {
+        use super::*;
+
+        fn make_win_store() -> WindowsSecretStore {
+            WindowsSecretStore::new()
+        }
+
+        #[test]
+        fn win_secret_set_get_delete() {
+            let store = make_win_store();
+            let key = "xk_test_secret_crud";
+
+            // 清理可能残留的测试数据
+            let _ = store.delete(key);
+
+            // 初始为空
+            assert_eq!(store.get(key).unwrap(), None);
+
+            // set + get
+            store.set(key, "test_password_123").unwrap();
+            assert_eq!(
+                store.get(key).unwrap(),
+                Some("test_password_123".into()),
+            );
+
+            // 覆盖
+            store.set(key, "updated_pw").unwrap();
+            assert_eq!(
+                store.get(key).unwrap(),
+                Some("updated_pw".into()),
+            );
+
+            // delete + 确认消失
+            store.delete(key).unwrap();
+            assert_eq!(store.get(key).unwrap(), None);
+        }
+
+        #[test]
+        fn win_secret_delete_nonexistent() {
+            let store = make_win_store();
+            // 删除不存在的 key 不应报错
+            assert!(store.delete("xk_test_nonexistent_key_xyz").is_ok());
+        }
+
+        #[test]
+        fn win_secret_get_nonexistent() {
+            let store = make_win_store();
+            assert_eq!(store.get("xk_test_nonexistent_key_xyz").unwrap(), None);
+        }
+    }
+}

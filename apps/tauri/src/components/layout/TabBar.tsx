@@ -1,0 +1,268 @@
+import { useState, useCallback, useRef } from 'react';
+import { useSessionStore } from '../../stores/sessionStore';
+import { api } from '../../lib/tauri';
+import {
+  IconClose,
+  IconConnLocal,
+  IconConnSSH,
+  IconConnFTP,
+  IconConnTelnet,
+  IconConnRDP,
+  IconConnVNC,
+  IconLoader,
+  IconCopy,
+  IconRefresh,
+  IconRepeat,
+  type IconProps,
+} from '../../lib/icons';
+import ContextMenu, { type ContextMenuItem } from '../shared/ContextMenu';
+
+const protocolIcon: Record<string, React.ComponentType<IconProps>> = {
+  local: IconConnLocal,
+  ssh: IconConnSSH,
+  ftp: IconConnFTP,
+  telnet: IconConnTelnet,
+  rdp: IconConnRDP,
+  vnc: IconConnVNC,
+};
+
+export default function TabBar() {
+  const {
+    sessions,
+    tabOrder,
+    activeSessionId,
+    broadcastMode,
+    setActiveSession,
+    removeSession,
+    reorderTabs,
+    toggleBroadcast,
+    closeOtherSessions,
+    closeRightSessions,
+  } = useSessionStore();
+
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const dragSrcId = useRef<string | null>(null);
+
+  const handleClose = useCallback(
+    (id: string) => {
+      api.sessionDisconnect(id).catch(() => {});
+      removeSession(id);
+    },
+    [removeSession],
+  );
+
+  const handleCloseOthers = useCallback(
+    (keepId: string) => {
+      const closed = closeOtherSessions(keepId);
+      for (const id of closed) api.sessionDisconnect(id).catch(() => {});
+    },
+    [closeOtherSessions],
+  );
+
+  const handleCloseRight = useCallback(
+    (fromId: string) => {
+      const closed = closeRightSessions(fromId);
+      for (const id of closed) api.sessionDisconnect(id).catch(() => {});
+    },
+    [closeRightSessions],
+  );
+
+  const handleContextMenu = useCallback(
+    (e: React.MouseEvent, id: string) => {
+      e.preventDefault();
+      setCtxMenu({ x: e.clientX, y: e.clientY, id });
+    },
+    [],
+  );
+
+  // --- Drag & Drop ---
+  const handleDragStart = useCallback((e: React.DragEvent, id: string) => {
+    dragSrcId.current = id;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', id);
+  }, []);
+
+  const handleDragOver = useCallback(
+    (e: React.DragEvent, idx: number) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      setDragOverIdx(idx);
+    },
+    [],
+  );
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent, targetIdx: number) => {
+      e.preventDefault();
+      const fromId = dragSrcId.current;
+      if (fromId) {
+        reorderTabs(fromId, targetIdx);
+      }
+      dragSrcId.current = null;
+      setDragOverIdx(null);
+    },
+    [reorderTabs],
+  );
+
+  const handleDragEnd = useCallback(() => {
+    dragSrcId.current = null;
+    setDragOverIdx(null);
+  }, []);
+
+  if (tabOrder.length === 0) return null;
+
+  // Build context menu items
+  const ctxItems: ContextMenuItem[] = ctxMenu
+    ? (() => {
+        const info = sessions[ctxMenu.id];
+        const idx = tabOrder.indexOf(ctxMenu.id);
+        const hasRight = idx < tabOrder.length - 1;
+        const hasOthers = tabOrder.length > 1;
+        const isSSHDisconnected =
+          info?.protocol === 'ssh' &&
+          (info?.state === 'disconnected' || info?.state === 'error');
+
+        return [
+          {
+            label: '关闭标签页',
+            icon: IconClose,
+            onClick: () => handleClose(ctxMenu.id),
+          },
+          {
+            label: '关闭其他标签页',
+            onClick: () => handleCloseOthers(ctxMenu.id),
+            disabled: !hasOthers,
+            separator: false,
+          },
+          {
+            label: '关闭右侧标签页',
+            onClick: () => handleCloseRight(ctxMenu.id),
+            disabled: !hasRight,
+            separator: false,
+          },
+          { label: '', onClick: () => {}, separator: true },
+          {
+            label: '复制会话名称',
+            icon: IconCopy,
+            onClick: () => {
+              if (info) navigator.clipboard.writeText(info.name).catch(() => {});
+            },
+          },
+          ...(isSSHDisconnected
+            ? [
+                {
+                  label: '重新连接',
+                  icon: IconRefresh,
+                  onClick: () => {
+                    // TODO: reconnect via connectionId
+                    handleClose(ctxMenu.id);
+                  },
+                },
+              ]
+            : []),
+        ];
+      })()
+    : [];
+
+  return (
+    <>
+      <div
+        className="flex items-center shrink-0 bg-bg-deep border-b border-border overflow-x-auto"
+        style={{ height: 'var(--titlebar-height)' }}
+      >
+        {/* 广播模式按钮 */}
+        {tabOrder.length > 1 && (
+          <button
+            onClick={toggleBroadcast}
+            title={broadcastMode ? '关闭广播模式 (Ctrl+B)' : '开启广播模式 (Ctrl+B)'}
+            className={`shrink-0 px-2 h-full flex items-center border-r border-border transition-colors
+              ${broadcastMode
+                ? 'bg-primary/15 text-primary'
+                : 'text-text3 hover:text-text2 hover:bg-bg-surface'
+              }`}
+          >
+            <IconRepeat size={14} />
+          </button>
+        )}
+
+        {tabOrder.map((id, idx) => {
+          const info = sessions[id];
+          if (!info) return null;
+          const active = id === activeSessionId;
+          const isConnecting = info.state === 'connecting';
+          const isDisconnected = info.state === 'disconnected' || info.state === 'error';
+          const ProtoIcon = protocolIcon[info.protocol] ?? IconConnLocal;
+          const showDropIndicator = dragOverIdx === idx && dragSrcId.current !== id;
+
+          return (
+            <div
+              key={id}
+              draggable
+              onClick={() => setActiveSession(id)}
+              onContextMenu={(e) => handleContextMenu(e, id)}
+              onDragStart={(e) => handleDragStart(e, id)}
+              onDragOver={(e) => handleDragOver(e, idx)}
+              onDrop={(e) => handleDrop(e, idx)}
+              onDragEnd={handleDragEnd}
+              className={`
+                group relative flex items-center gap-1.5 px-3 h-full min-w-[120px] max-w-[180px]
+                cursor-pointer select-none shrink-0 border-r border-border
+                transition-colors duration-fast
+                ${active ? 'bg-bg text-text' : 'bg-bg-deep text-text3 hover:text-text2 hover:bg-bg-surface'}
+              `}
+            >
+              {/* Drop indicator */}
+              {showDropIndicator && (
+                <span className="absolute left-0 top-1 bottom-1 w-[2px] bg-primary rounded-full" />
+              )}
+
+              {/* Active indicator */}
+              {active && (
+                <span className="absolute top-0 left-0 right-0 h-[2px] bg-primary" />
+              )}
+
+              {/* Icon: spinner when connecting, protocol icon otherwise */}
+              {isConnecting ? (
+                <IconLoader size={14} className="shrink-0 animate-spin" />
+              ) : (
+                <ProtoIcon
+                  size={14}
+                  className={`shrink-0 ${isDisconnected ? 'opacity-40' : ''}`}
+                />
+              )}
+
+              <span className={`text-sm truncate flex-1 ${isDisconnected ? 'opacity-50' : ''}`}>
+                {info.name}
+                {isDisconnected && ' (断开)'}
+              </span>
+
+              {/* Close button */}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleClose(id);
+                }}
+                className="shrink-0 p-0.5 rounded-xs opacity-0 group-hover:opacity-100
+                  hover:bg-bg-hover transition-opacity duration-fast"
+                aria-label="Close tab"
+              >
+                <IconClose size={10} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Tab context menu */}
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          items={ctxItems}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
+    </>
+  );
+}

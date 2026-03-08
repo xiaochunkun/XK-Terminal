@@ -1,0 +1,13 @@
+[package]
+name = "xk-local"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+xk-protocol = { path = "../xk-protocol" }
+tokio = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+async-trait = { workspace = true }
+portable-pty = "0.8"

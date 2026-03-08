@@ -1,0 +1,15 @@
+[package]
+name = "xk-ftp"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+xk-protocol = { path = "../xk-protocol" }
+tokio = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+async-trait = { workspace = true }
+suppaftp = { workspace = true }
+chrono = { workspace = true }
+futures-lite = { workspace = true }

@@ -1,0 +1,22 @@
+[package]
+name = "xk-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+xk-protocol = { path = "../xk-protocol" }
+xk-ssh = { path = "../xk-ssh" }
+xk-telnet = { path = "../xk-telnet" }
+xk-local = { path = "../xk-local" }
+xk-ftp = { path = "../xk-ftp" }
+xk-launcher = { path = "../xk-launcher" }
+xk-ai = { path = "../xk-ai" }
+xk-storage = { path = "../xk-storage" }
+xk-monitor = { path = "../xk-monitor" }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
+chrono = { workspace = true }

@@ -1,0 +1,256 @@
+//! XK-Terminal 共享数据类型定义
+
+use serde::{Deserialize, Serialize};
+
+/// 会话唯一标识
+pub type SessionId = String;
+
+/// 连接协议类型
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    Ssh,
+    Telnet,
+    Local,
+    Rdp,
+    Vnc,
+    Ftp,
+}
+
+/// 认证方式
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "type")]
+pub enum AuthMethod {
+    Password { password: String },
+    Key {
+        private_key_path: String,
+        passphrase: Option<String>,
+    },
+    None,
+}
+
+/// 跳板机配置
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct JumpHost {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth: AuthMethod,
+}
+
+/// SSH 隧道配置（附属于连接）
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Tunnel {
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+    pub direction: TunnelDirection,
+}
+
+/// 隧道方向
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum TunnelDirection {
+    LocalForward,
+    RemoteForward,
+    Dynamic,
+}
+
+/// 连接配置（持久化到 JSON，密码字段仅存引用 ID）
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ConnectionConfig {
+    pub id: String,
+    pub name: String,
+    pub protocol: Protocol,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_ref: String,
+    pub group_id: Option<String>,
+    pub tag_color: Option<u8>,
+    pub jump_host: Option<JumpHost>,
+    pub tunnels: Vec<Tunnel>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// 端口转发规则
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PortForwardRule {
+    pub id: String,
+    pub name: String,
+    pub direction: TunnelDirection,
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+    pub transport: TunnelTransport,
+    pub auto_start: bool,
+    pub enabled: bool,
+}
+
+/// 隧道的 SSH 传输来源
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "type")]
+pub enum TunnelTransport {
+    ExistingConnection { connection_id: String },
+    Standalone {
+        host: String,
+        port: u16,
+        username: String,
+        auth_ref: String,
+        jump_host: Option<JumpHost>,
+    },
+}
+
+/// 隧道运行状态
+#[derive(Debug, Clone)]
+pub enum TunnelState {
+    Starting,
+    Active { connected_since: i64 },
+    Error(String),
+    Stopped,
+}
+
+/// 统一文件条目（SFTP 和 FTP 共用）
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub permissions: Option<String>,
+    pub modified: Option<i64>,
+    pub owner: Option<String>,
+}
+
+/// 文件传输进度
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct TransferProgress {
+    pub bytes_transferred: u64,
+    pub total_bytes: u64,
+    pub file_name: String,
+}
+
+/// AI 角色
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    System,
+    User,
+    Assistant,
+    Tool,
+}
+
+/// AI 聊天消息
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ChatMessage {
+    pub role: Role,
+    pub content: Option<String>,
+    pub tool_calls: Option<Vec<ToolCall>>,
+    pub tool_call_id: Option<String>,
+}
+
+/// AI 工具调用
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ToolCall {
+    pub id: String,
+    pub r#type: String,
+    pub function: FunctionCall,
+}
+
+/// AI 函数调用详情
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct FunctionCall {
+    pub name: String,
+    pub arguments: String,
+}
+
+/// AI 配置
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct AiConfig {
+    pub endpoint: String,
+    pub model: String,
+    pub api_key_ref: String,
+    pub max_tokens: u32,
+    pub temperature: f32,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            endpoint: "https://api.openai.com/v1".into(),
+            model: "gpt-4o".into(),
+            api_key_ref: String::new(),
+            max_tokens: 4096,
+            temperature: 0.7,
+        }
+    }
+}
+
+/// 服务器快照
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ServerSnapshot {
+    pub id: String,
+    pub connection_id: String,
+    pub server_name: String,
+    pub timestamp: i64,
+    pub metrics: SnapshotMetrics,
+}
+
+/// 快照指标
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SnapshotMetrics {
+    pub os_info: String,
+    pub uptime: String,
+    pub cpu_usage: String,
+    pub memory: String,
+    pub disk: String,
+    pub load_average: String,
+    pub network: String,
+    pub processes: String,
+    pub docker_status: String,
+    pub top_processes: String,
+}
+
+/// 连接分组
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    pub collapsed: bool,
+}
+
+/// 应用设置
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct AppSettings {
+    pub ai: AiConfig,
+    pub never_ask_shortcut: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            ai: AiConfig::default(),
+            never_ask_shortcut: false,
+        }
+    }
+}
+
+/// 应用全局配置（持久化到 JSON）
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct AppConfig {
+    pub connections: Vec<ConnectionConfig>,
+    pub groups: Vec<Group>,
+    pub tunnels: Vec<PortForwardRule>,
+    pub settings: AppSettings,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            connections: Vec::new(),
+            groups: Vec::new(),
+            tunnels: Vec::new(),
+            settings: AppSettings::default(),
+        }
+    }
+}

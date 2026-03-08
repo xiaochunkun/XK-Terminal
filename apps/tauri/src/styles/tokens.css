@@ -1,0 +1,63 @@
+:root {
+  /* Colors */
+  --bg: #1e1e2e;
+  --bg-deep: #11111b;
+  --bg-surface: #181825;
+  --bg-hover: #313244;
+  --border: #313244;
+  --text: #cdd6f4;
+  --text2: #a6adc8;
+  --text3: #6c7086;
+  --primary: #89b4fa;
+  --success: #a6e3a1;
+  --warning: #f9e2af;
+  --danger: #f38ba8;
+  --purple: #cba6f7;
+  --teal: #94e2d5;
+  --pink: #f5c2e7;
+  --splash: #0a0a14;
+
+  /* Gradients */
+  --gradient-logo-bg: linear-gradient(135deg, rgba(137,180,250,0.15), rgba(203,166,247,0.15));
+  --gradient-ai-badge: linear-gradient(135deg, #cba6f7, #89b4fa);
+  --gradient-title-text: linear-gradient(135deg, #89b4fa, #cba6f7);
+  --gradient-loader-bar: linear-gradient(90deg, #89b4fa, #cba6f7, #89b4fa);
+
+  /* Typography */
+  --font-ui: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Cascadia Code', 'Consolas', 'Courier New', monospace;
+  --text-xs: 9px;
+  --text-sm: 11px;
+  --text-base: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+  --text-xl: 16px;
+  --text-xxl: 22px;
+
+  /* Spacing */
+  --titlebar-height: 36px;
+  --activitybar-width: 48px;
+  --sidebar-width: 280px;
+  --sidebar-min-width: 200px;
+  --sidebar-max-width: 420px;
+
+  /* Border Radius */
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-pill: 50%;
+
+  /* Shadows */
+  --shadow-modal: 0 20px 60px rgba(0,0,0,0.5);
+  --shadow-cmd-palette: 0 16px 48px rgba(0,0,0,0.6);
+  --shadow-toast: 0 8px 32px rgba(0,0,0,0.4);
+  --shadow-context: 0 8px 24px rgba(0,0,0,0.5);
+
+  /* Animations */
+  --anim-fast: 0.1s;
+  --anim-normal: 0.15s;
+  --anim-smooth: 0.2s;
+  --anim-slow: 0.3s;
+}

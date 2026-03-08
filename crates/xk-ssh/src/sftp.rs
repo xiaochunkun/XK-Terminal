@@ -1,0 +1,190 @@
+//! SFTP 文件管理器实现（基于 russh-sftp）
+//!
+//! 通过已有 SSH 连接的 SFTP 子系统实现 `FileManager` trait。
+
+use std::path::Path;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use russh_sftp::client::SftpSession;
+use tokio::sync::Mutex;
+use tracing::debug;
+
+use xk_protocol::{FileEntry, FileManager, Result, XkError};
+
+use crate::session::SshClientRef;
+
+/// 基于 russh-sftp 的文件管理器
+pub struct SftpFileManager {
+    sftp: Arc<Mutex<SftpSession>>,
+}
+
+impl SftpFileManager {
+    /// 从已有 SSH 连接初始化 SFTP 子系统
+    pub async fn from_ssh(client_ref: &SshClientRef) -> Result<Self> {
+        let channel = client_ref
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("open SFTP channel: {e}"),
+            })?;
+
+        channel
+            .request_subsystem(false, "sftp")
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("request sftp subsystem: {e}"),
+            })?;
+
+        let sftp = SftpSession::new(channel.into_stream())
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("init sftp session: {e}"),
+            })?;
+
+        debug!("SFTP session initialized");
+        Ok(Self {
+            sftp: Arc::new(Mutex::new(sftp)),
+        })
+    }
+}
+
+#[async_trait]
+impl FileManager for SftpFileManager {
+    async fn list(&self, path: &str) -> Result<Vec<FileEntry>> {
+        let sftp = self.sftp.lock().await;
+        let entries = sftp
+            .read_dir(path)
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("read_dir {path}: {e}"),
+            })?;
+
+        let mut result: Vec<FileEntry> = entries
+            .into_iter()
+            .filter(|e| {
+                let name = e.file_name();
+                name != "." && name != ".."
+            })
+            .map(|e| {
+                let name = e.file_name().to_string();
+                let full_path = if path.ends_with('/') {
+                    format!("{path}{name}")
+                } else {
+                    format!("{path}/{name}")
+                };
+                let is_dir = e.file_type().is_dir();
+                let metadata = e.metadata();
+                let size = metadata.size.unwrap_or(0);
+                let modified = metadata.modified().ok().and_then(|t| {
+                    t.duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map(|d| d.as_secs() as i64)
+                });
+                let permissions = metadata.permissions.map(|p| format!("{:o}", p));
+                let owner = metadata.uid.map(|u| u.to_string());
+
+                FileEntry {
+                    name,
+                    path: full_path,
+                    is_dir,
+                    size,
+                    permissions,
+                    modified,
+                    owner,
+                }
+            })
+            .collect();
+
+        // 目录在前，按名称排序
+        result.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+
+        Ok(result)
+    }
+
+    async fn mkdir(&self, path: &str) -> Result<()> {
+        let sftp = self.sftp.lock().await;
+        sftp.create_dir(path)
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("mkdir {path}: {e}"),
+            })
+    }
+
+    async fn delete(&self, path: &str, is_dir: bool) -> Result<()> {
+        let sftp = self.sftp.lock().await;
+        if is_dir {
+            sftp.remove_dir(path)
+                .await
+                .map_err(|e| XkError::SftpError {
+                    reason: format!("rmdir {path}: {e}"),
+                })
+        } else {
+            sftp.remove_file(path)
+                .await
+                .map_err(|e| XkError::SftpError {
+                    reason: format!("rm {path}: {e}"),
+                })
+        }
+    }
+
+    async fn rename(&self, old: &str, new: &str) -> Result<()> {
+        let sftp = self.sftp.lock().await;
+        sftp.rename(old, new)
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("rename {old} -> {new}: {e}"),
+            })
+    }
+
+    async fn download(&self, remote: &str, local: &Path) -> Result<()> {
+        let sftp = self.sftp.lock().await;
+        let data = sftp
+            .read(remote)
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("read remote {remote}: {e}"),
+            })?;
+        drop(sftp); // 释放锁后写本地文件
+        tokio::fs::write(local, &data)
+            .await
+            .map_err(|e| XkError::Io(format!("write local {}: {e}", local.display())))?;
+        Ok(())
+    }
+
+    async fn upload(&self, local: &Path, remote: &str) -> Result<()> {
+        let data = tokio::fs::read(local)
+            .await
+            .map_err(|e| XkError::Io(format!("read local {}: {e}", local.display())))?;
+        let sftp = self.sftp.lock().await;
+        sftp.write(remote, &data)
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("write remote {remote}: {e}"),
+            })?;
+        Ok(())
+    }
+
+    async fn read_file(&self, path: &str) -> Result<String> {
+        let sftp = self.sftp.lock().await;
+        let data = sftp.read(path).await.map_err(|e| XkError::SftpError {
+            reason: format!("read {path}: {e}"),
+        })?;
+        Ok(String::from_utf8_lossy(&data).to_string())
+    }
+
+    async fn write_file(&self, path: &str, content: &str) -> Result<()> {
+        let sftp = self.sftp.lock().await;
+        sftp.write(path, content.as_bytes())
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("write {path}: {e}"),
+            })?;
+        Ok(())
+    }
+}

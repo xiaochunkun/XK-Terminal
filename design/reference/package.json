@@ -1,0 +1,18 @@
+{
+  "name": "newcloud-terminal",
+  "version": "2.0.0",
+  "description": "NewCloud Terminal - AI驱动的智能远程连接管理工具",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-packager . \"NewCloud Terminal\" --platform=win32 --arch=x64 --out=dist --overwrite --icon=assets/icon.ico --asar --ignore=node_modules/@electron/packager --ignore=dist --ignore=\"\\.pdb$\" --ignore=\"\\.iobj$\" --ignore=\"\\.ipdb$\" --ignore=\"\\.lib$\" --ignore=\"\\.obj$\" --ignore=\"/test/\" --ignore=\"/tests/\" --ignore=\"/docs/\" --ignore=\"/example/\" --ignore=\"\\.md$\" --ignore=\"\\.map$\" --ignore=\"\\.ts$\" --ignore=\"Makefile\" --ignore=\"binding\\.gyp\" --ignore=\"/gyp/\" --ignore=\"/build/Release/\\.deps\" --ignore=\"/build/Release/obj\"",
+    "postbuild": "powershell -Command \"$d='dist/NewCloud Terminal-win32-x64'; Remove-Item -Recurse -Force '$d/locales' -ErrorAction SilentlyContinue; Get-ChildItem '$d/locales' -Exclude 'en-US.pak','zh-CN.pak' -ErrorAction SilentlyContinue | Remove-Item -Force\""
+  },
+  "dependencies": {
+    "ssh2": "^1.16.0"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "@electron/packager": "^18.3.5"
+  }
+}

@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NewCloud Terminal</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.min.css">
+  <script src="icons.js"></script>
+</head>
+<body>
+
+<!-- Title Bar -->
+<div class="titlebar" id="titlebar">
+  <div class="titlebar-left">
+    <div class="titlebar-logo"><i data-icon="logo" data-size="18"></i></div>
+    <span class="titlebar-title">NewCloud Terminal</span>
+    <span class="titlebar-badge">AI</span>
+  </div>
+  <div class="titlebar-controls">
+    <button class="titlebar-btn" onclick="cmdPalette.open()" title="命令面板 (Ctrl+K)"><i data-icon="search" data-size="12"></i></button>
+    <button class="titlebar-btn" onclick="api.newWindow()" title="新窗口"><i data-icon="split" data-size="12"></i></button>
+    <button class="titlebar-btn" onclick="api.minimize()"><i data-icon="minimize" data-size="12"></i></button>
+    <button class="titlebar-btn" onclick="api.maximize()"><i data-icon="maximize" data-size="12"></i></button>
+    <button class="titlebar-btn close" onclick="api.close()"><i data-icon="close" data-size="12"></i></button>
+  </div>
+</div>
+
+<!-- Main Layout -->
+<div class="main">
+  <!-- Activity Bar (left icon strip) -->
+  <div class="activity-bar">
+    <button class="act-btn active" data-panel="connections" onclick="App.switchPanel('connections')" title="连接管理"><i data-icon="server" data-size="20"></i></button>
+    <button class="act-btn" data-panel="snippets" onclick="App.switchPanel('snippets')" title="命令片段"><i data-icon="code" data-size="20"></i></button>
+    <button class="act-btn" data-panel="docker" onclick="App.switchPanel('docker')" title="Docker 管理"><i data-icon="docker" data-size="20"></i></button>
+    <button class="act-btn" data-panel="ai" onclick="App.switchPanel('ai')" title="AI 助手"><i data-icon="brain" data-size="20"></i></button>
+    <div class="act-spacer"></div>
+    <button class="act-btn" data-panel="settings" onclick="App.switchPanel('settings')" title="设置"><i data-icon="gear" data-size="20"></i></button>
+  </div>
+
+  <!-- Sidebar -->
+  <div class="sidebar" id="sidebar">
+    <!-- Connections Panel -->
+    <div class="side-panel active" id="panel-connections">
+      <div class="sidebar-header">
+        <span class="sidebar-title">连接管理</span>
+        <div class="sidebar-actions">
+          <button class="sidebar-action-btn" onclick="App.showBatchDialog()" title="批量执行"><i data-icon="batch" data-size="14"></i></button>
+          <button class="sidebar-action-btn" onclick="App.showAddDialog()" title="新建连接"><i data-icon="plus" data-size="14"></i></button>
+        </div>
+      </div>
+      <div class="conn-search">
+        <i data-icon="search" data-size="14"></i>
+        <input type="text" id="conn-search-input" placeholder="搜索连接..." oninput="App.filterConnections(this.value)">
+      </div>
+      <div class="conn-list" id="conn-list"></div>
+    </div>
+
+    <!-- Snippets Panel -->
+    <div class="side-panel" id="panel-snippets">
+      <div class="sidebar-header">
+        <span class="sidebar-title">命令片段</span>
+      </div>
+      <div class="conn-search">
+        <i data-icon="search" data-size="14"></i>
+        <input type="text" id="snippet-search" placeholder="搜索命令..." oninput="App.filterSnippets(this.value)">
+      </div>
+      <div class="snippet-list" id="snippet-list"></div>
+    </div>
+
+    <!-- Docker Panel -->
+    <div class="side-panel" id="panel-docker">
+      <div class="sidebar-header">
+        <span class="sidebar-title">Docker 管理</span>
+        <button class="sidebar-action-btn" onclick="App.refreshDocker()" title="刷新"><i data-icon="refresh" data-size="14"></i></button>
+      </div>
+      <div class="docker-panel-body" id="docker-panel-body">
+        <div style="padding:16px;color:var(--text3);font-size:13px;text-align:center">选择一个已连接的SSH会话查看Docker容器</div>
+      </div>
+    </div>
+
+    <!-- AI Panel -->
+    <div class="side-panel" id="panel-ai">
+      <div class="sidebar-header">
+        <span class="sidebar-title">AI 助手</span>
+        <button class="sidebar-action-btn" onclick="App.clearAI()" title="清空对话"><i data-icon="trash" data-size="14"></i></button>
+      </div>
+      <div class="ai-chat" id="ai-chat">
+        <div class="ai-welcome">
+          <div class="ai-avatar"><i data-icon="brain" data-size="24"></i></div>
+          <p>你好！我是你的服务器运维 AI 助手。</p>
+          <p class="ai-hint">试试问我：</p>
+          <div class="ai-suggestions">
+            <button class="ai-suggest-btn" onclick="App.askAI('如何查看Linux服务器的CPU和内存使用情况？')">查看 CPU/内存使用</button>
+            <button class="ai-suggest-btn" onclick="App.askAI('帮我写一个Nginx反向代理配置')">写 Nginx 反代配置</button>
+            <button class="ai-suggest-btn" onclick="App.askAI('Docker容器占用磁盘过大怎么清理？')">清理 Docker 磁盘</button>
+            <button class="ai-suggest-btn" onclick="App.askAI('如何排查Linux服务器502错误？')">排查 502 错误</button>
+          </div>
+        </div>
+      </div>
+      <div class="ai-input-area">
+        <textarea id="ai-input" placeholder="问 AI 任何服务器运维问题... (Enter 发送)" rows="2"></textarea>
+        <button class="ai-send-btn" onclick="App.sendAI()" id="ai-send-btn">
+          <span class="ai-send-icon"><i data-icon="send" data-size="14"></i></span>
+          <span class="ai-send-text">发送</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Settings Panel -->
+    <div class="side-panel" id="panel-settings">
+      <div class="sidebar-header">
+        <span class="sidebar-title">设置</span>
+      </div>
+      <div class="settings-body">
+        <div class="settings-section">
+          <h4>AI 配置</h4>
+          <div class="form-row">
+            <label>API 端点</label>
+            <input type="text" id="set-ai-endpoint" placeholder="https://api.deepseek.com/v1/chat/completions">
+          </div>
+          <div class="form-row">
+            <label>模型</label>
+            <input type="text" id="set-ai-model" placeholder="deepseek-chat">
+          </div>
+          <div class="form-row">
+            <label>API Key</label>
+            <input type="password" id="set-ai-key" placeholder="sk-...">
+          </div>
+          <button class="action-btn primary small" onclick="App.saveSettingsUI()" style="margin-top:8px">保存设置</button>
+        </div>
+        <div class="settings-section">
+          <h4>关于</h4>
+          <div style="text-align:center;padding:12px 0 8px">
+            <div style="margin-bottom:8px"><i data-icon="logo" data-size="40"></i></div>
+            <div style="font-size:16px;font-weight:700;color:var(--text)">NewCloud Terminal</div>
+            <div style="font-size:12px;color:var(--primary);margin-top:2px" id="about-version"></div>
+          </div>
+          <div style="font-size:12px;color:var(--text2);line-height:1.8;padding:8px 0">
+            <p style="margin:0 0 8px">AI 驱动的全功能智能远程连接管理工具，支持 SSH / Telnet / RDP / VNC / FTP 多协议连接，内置 SFTP 文件管理、Docker 容器管理、实时监控面板、AI 智能巡检等专业运维功能。</p>
+          </div>
+          <div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin:8px 0;background:var(--bg-deep)">
+            <div style="font-size:12px;font-weight:600;color:var(--primary);margin-bottom:6px">官方交流群</div>
+            <div style="font-size:14px;font-weight:700;color:var(--text);letter-spacing:1px;user-select:text">QQ群：1084552107</div>
+            <div style="font-size:11px;color:var(--text3);margin-top:4px">加群获取最新版本、反馈问题、交流运维经验</div>
+          </div>
+          <div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin:8px 0;background:var(--bg-deep)">
+            <div style="font-size:12px;font-weight:600;color:#89b4fa;margin-bottom:6px">官方下载</div>
+            <a href="#" onclick="api.openExternal('https://wwbfo.lanzouq.com/b0hdra64d');return false" style="font-size:13px;color:var(--primary);text-decoration:underline;cursor:pointer;word-break:break-all">https://wwbfo.lanzouq.com/b0hdra64d</a>
+            <div style="font-size:11px;color:var(--text3);margin-top:4px">点击上方链接在浏览器中打开下载页面</div>
+          </div>
+          <div style="border:1px solid rgba(166,227,161,0.2);border-radius:8px;padding:12px;margin:8px 0;background:rgba(166,227,161,0.03)">
+            <div style="font-size:12px;font-weight:600;color:#a6e3a1;margin-bottom:6px">公益声明</div>
+            <div style="font-size:11px;color:var(--text2);line-height:1.8">
+              <p style="margin:0 0 4px">本项目为<strong style="color:#a6e3a1">公益项目</strong>，<strong style="color:#a6e3a1">永久免费</strong>，不含任何收费功能。</p>
+              <p style="margin:0 0 4px">本软件<strong style="color:#f9e2af">不开源</strong>，源代码版权归 NewCloud Team 所有。</p>
+              <p style="margin:0 0 4px">请勿将本软件用于任何商业售卖行为，<strong style="color:#f38ba8">拒绝盗版</strong>，拒绝二次倒卖、二次打包分发。</p>
+              <p style="margin:0">如果你是通过付费渠道获得本软件，说明你已被欺骗，请立即通过官方QQ群举报。</p>
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--text3);text-align:center;padding:8px 0;line-height:1.6">
+            <p style="margin:0">Made with ❤ by NewCloud Team</p>
+            <p style="margin:2px 0 0">Copyright © 2025-2026 NewCloud. All rights reserved.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="resize-handle" id="resize-handle"></div>
+
+  <!-- Content -->
+  <div class="content">
+    <!-- Tab Bar -->
+    <div class="tab-bar" id="tab-bar"></div>
+
+    <!-- Workspace -->
+    <div class="workspace" id="workspace">
+      <!-- Welcome Screen -->
+      <div class="welcome" id="welcome-screen">
+        <div class="welcome-glow"></div>
+        <div class="welcome-logo"><i data-icon="logo" data-size="64"></i></div>
+        <h2 class="welcome-title">NewCloud Terminal</h2>
+        <p class="welcome-sub">AI 驱动的智能远程连接管理工具 · <span style="color:var(--primary)" id="welcome-version"></span></p>
+        <div class="welcome-features">
+          <div class="feature-card" onclick="App.showAddDialog()">
+            <div class="feature-icon" style="background:rgba(137,180,250,0.15);color:#89b4fa"><i data-icon="server" data-size="22"></i></div>
+            <h4>多协议连接</h4>
+            <p>SSH · Telnet · 本地终端 · RDP · VNC · FTP</p>
+          </div>
+          <div class="feature-card" onclick="App.switchPanel('ai')">
+            <div class="feature-icon" style="background:rgba(203,166,247,0.15);color:#cba6f7"><i data-icon="brain" data-size="22"></i></div>
+            <h4>AI 自主运维</h4>
+            <p>AI 直接执行命令 · 自动诊断分析</p>
+          </div>
+          <div class="feature-card" onclick="App.switchPanel('snippets')">
+            <div class="feature-icon" style="background:rgba(166,227,161,0.15);color:#a6e3a1"><i data-icon="code" data-size="22"></i></div>
+            <h4>命令片段库</h4>
+            <p>200+ 分类命令 · 一键执行到服务器</p>
+          </div>
+          <div class="feature-card" onclick="App.showBatchDialog()">
+            <div class="feature-icon" style="background:rgba(249,226,175,0.15);color:#f9e2af"><i data-icon="batch" data-size="22"></i></div>
+            <h4>批量执行</h4>
+            <p>同一命令发送多台服务器 · 对比结果</p>
+          </div>
+        </div>
+        <div class="welcome-shortcuts">
+          <div class="shortcut-item"><kbd>Ctrl+N</kbd> 新建连接</div>
+          <div class="shortcut-item"><kbd>Ctrl+W</kbd> 关闭标签</div>
+          <div class="shortcut-item"><kbd>Ctrl+K</kbd> 命令面板</div>
+          <div class="shortcut-item"><kbd>Ctrl+I</kbd> AI 助手</div>
+        </div>
+        <div class="welcome-servers" id="welcome-servers"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Command Palette (Ctrl+K) -->
+<div class="cmd-palette-overlay" id="cmd-palette-overlay" style="display:none">
+  <div class="cmd-palette">
+    <div class="cmd-palette-input-wrap">
+      <i data-icon="search" data-size="16"></i>
+      <input type="text" id="cmd-palette-input" placeholder="搜索连接、命令、操作..." autocomplete="off" spellcheck="false">
+      <kbd>ESC</kbd>
+    </div>
+    <div class="cmd-palette-results" id="cmd-palette-results"></div>
+  </div>
+</div>
+
+<!-- Connection Dialog -->
+<div class="modal-overlay" id="modal-overlay" style="display:none">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="modal-title">新建连接</h3>
+      <button class="modal-close-btn" onclick="App.closeDialog()"><i data-icon="x" data-size="16"></i></button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="conn-id">
+      <div class="form-row">
+        <label>连接类型</label>
+        <div class="conn-type-grid" id="conn-type-grid">
+          <button class="conn-type-btn active" data-type="ssh" onclick="App.setConnType('ssh')"><i data-icon="connSSH" data-size="18"></i><span>SSH</span></button>
+          <button class="conn-type-btn" data-type="telnet" onclick="App.setConnType('telnet')"><i data-icon="connTelnet" data-size="18"></i><span>Telnet</span></button>
+          <button class="conn-type-btn" data-type="local" onclick="App.setConnType('local')"><i data-icon="connLocal" data-size="18"></i><span>本地终端</span></button>
+          <button class="conn-type-btn" data-type="rdp" onclick="App.setConnType('rdp')"><i data-icon="connRDP" data-size="18"></i><span>RDP</span></button>
+          <button class="conn-type-btn" data-type="vnc" onclick="App.setConnType('vnc')"><i data-icon="connVNC" data-size="18"></i><span>VNC</span></button>
+          <button class="conn-type-btn" data-type="ftp" onclick="App.setConnType('ftp')"><i data-icon="connFTP" data-size="18"></i><span>FTP</span></button>
+        </div>
+      </div>
+      <div class="form-row">
+        <label>名称</label>
+        <input type="text" id="conn-name" placeholder="My Server" autocomplete="off">
+      </div>
+      <div class="form-row">
+        <label>分组</label>
+        <input type="text" id="conn-group" placeholder="默认 (可输入新分组名)" autocomplete="off" list="group-datalist">
+        <datalist id="group-datalist"></datalist>
+      </div>
+      <div class="form-row-2col" id="host-row">
+        <div class="form-row">
+          <label>主机</label>
+          <input type="text" id="conn-host" placeholder="192.168.1.1" autocomplete="off">
+        </div>
+        <div class="form-row">
+          <label>端口</label>
+          <input type="number" id="conn-port" value="22" min="1" max="65535">
+        </div>
+      </div>
+      <div class="form-row" id="user-row">
+        <label>用户名</label>
+        <input type="text" id="conn-user" placeholder="root" autocomplete="off">
+      </div>
+      <div class="form-row" id="auth-row">
+        <label>认证方式</label>
+        <div class="auth-toggle">
+          <button class="auth-btn active" data-auth="password" onclick="App.setAuthType('password')">密码</button>
+          <button class="auth-btn" data-auth="key" onclick="App.setAuthType('key')">密钥</button>
+        </div>
+      </div>
+      <div class="form-row" id="password-row">
+        <label>密码</label>
+        <input type="password" id="conn-password" placeholder="输入密码" autocomplete="new-password">
+      </div>
+      <div class="form-row" id="key-row" style="display:none">
+        <label>私钥文件</label>
+        <div class="key-input-row">
+          <input type="text" id="conn-key-path" placeholder="选择私钥文件..." readonly>
+          <button class="action-btn outline small" onclick="App.selectKeyFile()">浏览</button>
+        </div>
+      </div>
+      <div id="jump-host-row" style="display:none">
+        <div class="form-row">
+          <label style="cursor:pointer" onclick="document.getElementById('jump-host-fields').style.display=document.getElementById('jump-host-fields').style.display==='none'?'':'none'">▶ 跳板机 (可选)</label>
+        </div>
+        <div id="jump-host-fields" style="display:none;border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px;background:var(--bg-deep)">
+          <div class="form-row-2col">
+            <div class="form-row"><label>跳板机主机</label><input type="text" id="jump-host" placeholder="10.0.0.1" autocomplete="off"></div>
+            <div class="form-row"><label>端口</label><input type="number" id="jump-port" value="22" min="1" max="65535"></div>
+          </div>
+          <div class="form-row"><label>用户名</label><input type="text" id="jump-user" placeholder="root" autocomplete="off"></div>
+          <div class="form-row"><label>密码</label><input type="password" id="jump-password" placeholder="跳板机密码" autocomplete="new-password"></div>
+        </div>
+      </div>
+      <div id="tunnel-row" style="display:none">
+        <div class="form-row">
+          <label style="cursor:pointer" onclick="document.getElementById('tunnel-fields').style.display=document.getElementById('tunnel-fields').style.display==='none'?'':'none'">▶ SSH 隧道 (可选)</label>
+        </div>
+        <div id="tunnel-fields" style="display:none;border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px;background:var(--bg-deep)">
+          <div id="tunnel-list"></div>
+          <button class="action-btn outline small" onclick="App.addTunnelRow()" style="margin-top:4px">+ 添加隧道</button>
+        </div>
+      </div>
+      <div class="form-row">
+        <label>标签颜色</label>
+        <div class="color-picker" id="color-picker">
+          <button class="color-dot active" data-color="#89b4fa" style="background:#89b4fa" onclick="App.pickColor(this)"></button>
+          <button class="color-dot" data-color="#a6e3a1" style="background:#a6e3a1" onclick="App.pickColor(this)"></button>
+          <button class="color-dot" data-color="#f9e2af" style="background:#f9e2af" onclick="App.pickColor(this)"></button>
+          <button class="color-dot" data-color="#fab387" style="background:#fab387" onclick="App.pickColor(this)"></button>
+          <button class="color-dot" data-color="#f38ba8" style="background:#f38ba8" onclick="App.pickColor(this)"></button>
+          <button class="color-dot" data-color="#cba6f7" style="background:#cba6f7" onclick="App.pickColor(this)"></button>
+          <button class="color-dot" data-color="#94e2d5" style="background:#94e2d5" onclick="App.pickColor(this)"></button>
+          <button class="color-dot" data-color="#f5c2e7" style="background:#f5c2e7" onclick="App.pickColor(this)"></button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="action-btn outline" onclick="App.closeDialog()">取消</button>
+      <button class="action-btn outline" onclick="App.testConnection()" id="test-conn-btn">测试连接</button>
+      <button class="action-btn primary" onclick="App.saveDialog()">保存</button>
+      <button class="action-btn accent" onclick="App.saveAndConnect()">保存并连接</button>
+    </div>
+  </div>
+</div>
+
+<!-- Batch Exec Dialog -->
+<div class="modal-overlay" id="batch-overlay" style="display:none">
+  <div class="modal wide">
+    <div class="modal-header">
+      <h3>批量执行</h3>
+      <button class="modal-close-btn" onclick="App.closeBatchDialog()"><i data-icon="x" data-size="16"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="form-row">
+        <label>选择服务器（仅已连接的）</label>
+        <div class="batch-server-list" id="batch-server-list"></div>
+      </div>
+      <div class="form-row">
+        <label>命令</label>
+        <textarea id="batch-command" rows="3" placeholder="输入要在所有选中服务器上执行的命令..." style="width:100%;background:var(--bg-deep);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:var(--font-mono);font-size:13px;padding:8px 12px;outline:none;resize:vertical"></textarea>
+      </div>
+      <div class="batch-results" id="batch-results" style="display:none">
+        <label style="font-size:12px;color:var(--text3);display:block;margin-bottom:6px">执行结果</label>
+        <div id="batch-results-body"></div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="action-btn outline" onclick="App.closeBatchDialog()">关闭</button>
+      <button class="action-btn primary" onclick="App.runBatch()" id="batch-run-btn">执行</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast" style="display:none"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xterm-addon-web-links@0.9.0/lib/xterm-addon-web-links.min.js"></script>
+<script src="snippets.js"></script>
+<script src="renderer.js"></script>
+</body>
+</html>

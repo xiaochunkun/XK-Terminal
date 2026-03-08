@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/xk-protocol",
+  "crates/xk-ssh",
+  "crates/xk-telnet",
+  "crates/xk-local",
+  "crates/xk-ftp",
+  "crates/xk-launcher",
+  "crates/xk-ai",
+  "crates/xk-storage",
+  "crates/xk-monitor",
+  "crates/xk-core",
+  "apps/tauri/src-tauri",
+]
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+async-trait = "0.1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+russh-sftp = "2.0.0-beta.4"
+suppaftp = { version = "6", features = ["async-rustls"] }
+chrono = { version = "0.4", features = ["serde"] }
+futures-lite = "2"
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }

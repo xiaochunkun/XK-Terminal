@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: #0a0a14; font-family: 'Segoe UI', system-ui, sans-serif;
+  display: flex; align-items: center; justify-content: center;
+  -webkit-app-region: drag; user-select: none;
+}
+
+.splash {
+  display: flex; flex-direction: column; align-items: center; gap: 18px;
+  position: relative; z-index: 1;
+}
+
+/* Animated background glow */
+.bg-glow {
+  position: fixed; inset: 0; pointer-events: none; overflow: hidden;
+}
+.bg-glow::before {
+  content: ''; position: absolute;
+  width: 500px; height: 500px;
+  top: 50%; left: 50%; transform: translate(-50%, -50%);
+  background: radial-gradient(circle, rgba(137,180,250,0.12) 0%, rgba(203,166,247,0.06) 40%, transparent 70%);
+  border-radius: 50%;
+  animation: glow-breathe 2.5s ease-in-out infinite alternate;
+}
+.bg-glow::after {
+  content: ''; position: absolute;
+  width: 300px; height: 300px;
+  top: 50%; left: 50%; transform: translate(-50%, -50%);
+  background: radial-gradient(circle, rgba(166,227,161,0.08) 0%, transparent 60%);
+  border-radius: 50%;
+  animation: glow-breathe 3s ease-in-out 0.5s infinite alternate;
+}
+@keyframes glow-breathe {
+  from { transform: translate(-50%, -50%) scale(0.8); opacity: 0.4; }
+  to   { transform: translate(-50%, -50%) scale(1.2); opacity: 1; }
+}
+
+/* Particles */
+.particles {
+  position: fixed; inset: 0; pointer-events: none; overflow: hidden;
+}
+.particle {
+  position: absolute; border-radius: 50%;
+  animation: float-up linear infinite;
+  opacity: 0;
+}
+@keyframes float-up {
+  0%   { transform: translateY(100vh) scale(0); opacity: 0; }
+  10%  { opacity: 1; }
+  90%  { opacity: 1; }
+  100% { transform: translateY(-10vh) scale(1); opacity: 0; }
+}
+
+/* Logo */
+.logo-wrap {
+  position: relative; width: 72px; height: 72px;
+  animation: logo-enter 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+}
+@keyframes logo-enter {
+  from { transform: scale(0.3) rotate(-30deg); opacity: 0; }
+  to   { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.logo-ring {
+  position: absolute; inset: -6px; border-radius: 50%;
+  border: 2px solid transparent;
+  border-top-color: rgba(137,180,250,0.6);
+  border-right-color: rgba(203,166,247,0.4);
+  animation: ring-spin 2s linear infinite;
+}
+@keyframes ring-spin { to { transform: rotate(360deg); } }
+.logo-ring-2 {
+  position: absolute; inset: -12px; border-radius: 50%;
+  border: 1px solid transparent;
+  border-bottom-color: rgba(166,227,161,0.3);
+  border-left-color: rgba(249,226,175,0.2);
+  animation: ring-spin 3s linear reverse infinite;
+}
+.logo-icon {
+  width: 72px; height: 72px; display: flex;
+  align-items: center; justify-content: center;
+  background: linear-gradient(135deg, rgba(137,180,250,0.15), rgba(203,166,247,0.1));
+  border-radius: 18px; border: 1px solid rgba(137,180,250,0.2);
+  backdrop-filter: blur(10px);
+}
+.logo-icon svg {
+  width: 36px; height: 36px; color: #89b4fa;
+  filter: drop-shadow(0 0 12px rgba(137,180,250,0.5));
+}
+
+/* Title */
+.title {
+  animation: fade-up 0.6s 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+}
+.title h1 {
+  font-size: 22px; font-weight: 700; color: #cdd6f4;
+  letter-spacing: 1px;
+  background: linear-gradient(135deg, #89b4fa, #cba6f7);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+.subtitle {
+  font-size: 11px; color: rgba(205,214,244,0.4); text-align: center;
+  margin-top: 4px; letter-spacing: 2px; text-transform: uppercase;
+  animation: fade-up 0.6s 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+}
+
+@keyframes fade-up {
+  from { transform: translateY(12px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
+
+/* Loading bar */
+.loader {
+  width: 140px; height: 2px; background: rgba(255,255,255,0.06);
+  border-radius: 2px; overflow: hidden; margin-top: 6px;
+  animation: fade-up 0.6s 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+}
+.loader-bar {
+  width: 40%; height: 100%;
+  background: linear-gradient(90deg, #89b4fa, #cba6f7, #89b4fa);
+  background-size: 200% 100%;
+  border-radius: 2px;
+  animation: loader-move 1.2s ease-in-out infinite;
+}
+@keyframes loader-move {
+  0%   { transform: translateX(-100%); background-position: 0% 0; }
+  50%  { background-position: 100% 0; }
+  100% { transform: translateX(350%); background-position: 0% 0; }
+}
+
+/* Version */
+.version {
+  position: fixed; bottom: 16px; right: 20px;
+  font-size: 10px; color: rgba(205,214,244,0.2);
+  animation: fade-up 0.6s 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+}
+</style>
+</head>
+<body>
+  <div class="bg-glow"></div>
+  <div class="particles" id="particles"></div>
+
+  <div class="splash">
+    <div class="logo-wrap">
+      <div class="logo-ring"></div>
+      <div class="logo-ring-2"></div>
+      <div class="logo-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="4 17 10 11 4 5"/>
+          <line x1="12" y1="19" x2="20" y2="19"/>
+        </svg>
+      </div>
+    </div>
+    <div class="title"><h1>XK-Terminal</h1></div>
+    <div class="subtitle">Intelligent Remote Management</div>
+    <div class="loader"><div class="loader-bar"></div></div>
+  </div>
+  <div class="version">v0.1.0</div>
+
+  <script>
+    // Generate floating particles
+    const container = document.getElementById('particles');
+    const colors = ['rgba(137,180,250,0.4)', 'rgba(203,166,247,0.3)', 'rgba(166,227,161,0.3)', 'rgba(249,226,175,0.2)'];
+    for (let i = 0; i < 20; i++) {
+      const p = document.createElement('div');
+      p.className = 'particle';
+      const size = Math.random() * 3 + 1;
+      p.style.cssText = `
+        width: ${size}px; height: ${size}px;
+        left: ${Math.random() * 100}%;
+        background: ${colors[Math.floor(Math.random() * colors.length)]};
+        animation-duration: ${Math.random() * 4 + 3}s;
+        animation-delay: ${Math.random() * 3}s;
+      `;
+      container.appendChild(p);
+    }
+  </script>
+</body>
+</html>

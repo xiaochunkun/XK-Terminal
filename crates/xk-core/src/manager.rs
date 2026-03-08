@@ -1,0 +1,551 @@
+//! 会话管理器：统一管理所有协议的终端会话
+//!
+//! SessionManager 持有所有活跃会话的命令通道，负责创建、写入、调整大小、断开会话。
+//! M1 阶段仅支持 Local 协议，后续里程碑扩展 SSH / Telnet 等。
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use tokio::sync::mpsc;
+use tracing::{info, warn};
+use uuid::Uuid;
+
+use xk_protocol::{
+    ConnectionConfig, FileEntry, FileManager, Protocol, Result, SessionCommand, SessionEvent,
+    SessionId, XkError,
+};
+use xk_storage::{SecretStore, StorageService};
+
+use xk_ftp::FtpSession;
+use xk_local::LocalSession;
+use xk_protocol::TerminalSession;
+use xk_ssh::{SftpFileManager, SshClientRef, SshSession};
+use xk_telnet::TelnetSession;
+
+use xk_ai::{AiService, ToolDefinition};
+use xk_protocol::{AiConfig, ChatMessage, ExecResult, PortForwardRule, TunnelState};
+
+use crate::tunnel::{self, TunnelId, TunnelManager};
+
+/// 快照采集项（key + 标签 + 数据）
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SnapshotSection {
+    pub key: String,
+    pub label: String,
+    pub data: String,
+}
+
+/// 单个会话的句柄
+struct SessionHandle {
+    cmd_tx: mpsc::Sender<SessionCommand>,
+    protocol: Protocol,
+    name: String,
+    /// 文件管理器（SFTP / FTP），按需初始化
+    file_manager: Option<Arc<dyn FileManager>>,
+    /// SSH 专用：底层 client handle，用于按需初始化 SFTP
+    ssh_client_ref: Option<SshClientRef>,
+}
+
+/// 会话管理器
+pub struct SessionManager {
+    sessions: HashMap<SessionId, SessionHandle>,
+    event_tx: mpsc::Sender<SessionEvent>,
+    storage: Arc<StorageService>,
+    secrets: Arc<dyn SecretStore>,
+    ai: AiService,
+    tunnel_manager: TunnelManager,
+}
+
+impl SessionManager {
+    pub fn new(
+        event_tx: mpsc::Sender<SessionEvent>,
+        storage: Arc<StorageService>,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Self {
+        Self {
+            sessions: HashMap::new(),
+            event_tx,
+            storage,
+            secrets,
+            ai: AiService::new(),
+            tunnel_manager: TunnelManager::new(),
+        }
+    }
+
+    /// 创建新会话，返回 SessionId
+    pub async fn connect(&mut self, mut config: ConnectionConfig) -> Result<SessionId> {
+        // 生成唯一 ID
+        let session_id = Uuid::new_v4().to_string();
+        config.id = session_id.clone();
+
+        info!(
+            session_id = %session_id,
+            protocol = ?config.protocol,
+            name = %config.name,
+            "creating session"
+        );
+
+        match config.protocol {
+            Protocol::Local => {
+                let cmd_tx = LocalSession::connect(&config, self.event_tx.clone()).await?;
+                self.sessions.insert(
+                    session_id.clone(),
+                    SessionHandle {
+                        cmd_tx,
+                        protocol: config.protocol.clone(),
+                        name: config.name.clone(),
+                        file_manager: None,
+                        ssh_client_ref: None,
+                    },
+                );
+            }
+            Protocol::Ssh => {
+                // 从 SecretStore 解析凭据，注入到 config.auth_ref
+                self.resolve_ssh_auth(&mut config)?;
+                let (cmd_tx, client_ref) =
+                    SshSession::connect_with_ref(&config, self.event_tx.clone()).await?;
+                self.sessions.insert(
+                    session_id.clone(),
+                    SessionHandle {
+                        cmd_tx,
+                        protocol: config.protocol.clone(),
+                        name: config.name.clone(),
+                        file_manager: None,
+                        ssh_client_ref: Some(client_ref),
+                    },
+                );
+            }
+            Protocol::Ftp => {
+                self.resolve_ftp_auth(&mut config)?;
+                let (cmd_tx, file_manager) =
+                    FtpSession::connect(&config, self.event_tx.clone()).await?;
+                self.sessions.insert(
+                    session_id.clone(),
+                    SessionHandle {
+                        cmd_tx,
+                        protocol: config.protocol.clone(),
+                        name: config.name.clone(),
+                        file_manager: Some(file_manager),
+                        ssh_client_ref: None,
+                    },
+                );
+            }
+            Protocol::Telnet => {
+                self.resolve_telnet_auth(&mut config)?;
+                let cmd_tx = TelnetSession::connect(&config, self.event_tx.clone()).await?;
+                self.sessions.insert(
+                    session_id.clone(),
+                    SessionHandle {
+                        cmd_tx,
+                        protocol: config.protocol.clone(),
+                        name: config.name.clone(),
+                        file_manager: None,
+                        ssh_client_ref: None,
+                    },
+                );
+            }
+            _ => {
+                return Err(XkError::Other(format!(
+                    "protocol {:?} not yet supported",
+                    config.protocol
+                )));
+            }
+        };
+
+        Ok(session_id)
+    }
+
+    /// 向会话写入数据（用户键盘输入）
+    pub async fn write(&self, id: &str, data: Vec<u8>) -> Result<()> {
+        let handle = self
+            .sessions
+            .get(id)
+            .ok_or_else(|| XkError::SessionNotFound(id.to_string()))?;
+
+        handle
+            .cmd_tx
+            .send(SessionCommand::Write(data))
+            .await
+            .map_err(|_| XkError::Other("session command channel closed".into()))
+    }
+
+    /// 调整终端尺寸
+    pub async fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
+        let handle = self
+            .sessions
+            .get(id)
+            .ok_or_else(|| XkError::SessionNotFound(id.to_string()))?;
+
+        handle
+            .cmd_tx
+            .send(SessionCommand::Resize { cols, rows })
+            .await
+            .map_err(|_| XkError::Other("session command channel closed".into()))
+    }
+
+    /// 断开会话
+    pub async fn disconnect(&mut self, id: &str) -> Result<()> {
+        let handle = self
+            .sessions
+            .remove(id)
+            .ok_or_else(|| XkError::SessionNotFound(id.to_string()))?;
+
+        info!(session_id = %id, "disconnecting session");
+
+        let _ = handle.cmd_tx.send(SessionCommand::Disconnect).await;
+        Ok(())
+    }
+
+    /// 返回活跃会话数
+    pub fn session_count(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// 检查会话是否存在
+    pub fn has_session(&self, id: &str) -> bool {
+        self.sessions.contains_key(id)
+    }
+
+    // ── 文件管理（SFTP / FTP）──
+
+    /// 为已有的 SSH 会话初始化 SFTP 子系统
+    /// 前端在用户切换到 SFTP 视图时调用
+    pub async fn init_sftp(&mut self, id: &str) -> Result<()> {
+        let handle = self
+            .sessions
+            .get_mut(id)
+            .ok_or_else(|| XkError::SessionNotFound(id.to_string()))?;
+
+        if handle.file_manager.is_some() {
+            return Ok(()); // 已初始化
+        }
+        if handle.protocol != Protocol::Ssh {
+            return Err(XkError::Other(
+                "SFTP only available for SSH sessions".into(),
+            ));
+        }
+        let client_ref = handle.ssh_client_ref.as_ref().ok_or_else(|| {
+            XkError::SftpError {
+                reason: "SSH client handle not available".into(),
+            }
+        })?;
+        let sftp = SftpFileManager::from_ssh(client_ref).await?;
+        handle.file_manager = Some(Arc::new(sftp));
+        info!(session_id = %id, "SFTP initialized for SSH session");
+        Ok(())
+    }
+
+    /// 获取会话的文件管理器
+    fn get_file_manager(&self, id: &str) -> Result<Arc<dyn FileManager>> {
+        let handle = self
+            .sessions
+            .get(id)
+            .ok_or_else(|| XkError::SessionNotFound(id.to_string()))?;
+        handle
+            .file_manager
+            .clone()
+            .ok_or_else(|| XkError::FileManagerNotReady {
+                session_id: id.to_string(),
+            })
+    }
+
+    pub async fn file_list(&self, id: &str, path: &str) -> Result<Vec<FileEntry>> {
+        self.get_file_manager(id)?.list(path).await
+    }
+
+    pub async fn file_mkdir(&self, id: &str, path: &str) -> Result<()> {
+        self.get_file_manager(id)?.mkdir(path).await
+    }
+
+    pub async fn file_delete(&self, id: &str, path: &str, is_dir: bool) -> Result<()> {
+        self.get_file_manager(id)?.delete(path, is_dir).await
+    }
+
+    pub async fn file_rename(&self, id: &str, old: &str, new: &str) -> Result<()> {
+        self.get_file_manager(id)?.rename(old, new).await
+    }
+
+    pub async fn file_upload(&self, id: &str, local: &Path, remote: &str) -> Result<()> {
+        self.get_file_manager(id)?.upload(local, remote).await
+    }
+
+    pub async fn file_download(&self, id: &str, remote: &str, local: &Path) -> Result<()> {
+        self.get_file_manager(id)?.download(remote, local).await
+    }
+
+    pub async fn file_read(&self, id: &str, path: &str) -> Result<String> {
+        self.get_file_manager(id)?.read_file(path).await
+    }
+
+    pub async fn file_write(&self, id: &str, path: &str, content: &str) -> Result<()> {
+        self.get_file_manager(id)?.write_file(path, content).await
+    }
+
+    /// 跨服务器传输（源会话 → 目标会话）
+    pub async fn file_transfer(
+        &self,
+        src_id: &str,
+        dst_id: &str,
+        src_path: &str,
+        dst_dir: &str,
+    ) -> Result<()> {
+        let src_fm = self.get_file_manager(src_id)?;
+        let dst_fm = self.get_file_manager(dst_id)?;
+        let content = src_fm.read_file(src_path).await?;
+        let file_name = src_path.rsplit('/').next().unwrap_or(src_path);
+        let dst_path = if dst_dir.ends_with('/') {
+            format!("{}{}", dst_dir, file_name)
+        } else {
+            format!("{}/{}", dst_dir, file_name)
+        };
+        dst_fm.write_file(&dst_path, &content).await
+    }
+
+    // ── 认证解析 ──
+
+    /// 解析 FTP 认证凭据（复用 SSH 密码认证逻辑）
+    fn resolve_ftp_auth(&self, config: &mut ConnectionConfig) -> Result<()> {
+        let auth_ref = &config.auth_ref;
+
+        // 空值或已含前缀 → 跳过
+        if auth_ref.is_empty() || auth_ref.starts_with("password:") {
+            return Ok(());
+        }
+
+        // FTP 只支持密码认证
+        match self.secrets.get(auth_ref)? {
+            Some(secret_value) => {
+                info!(auth_ref = %auth_ref, "resolved FTP auth from secret store");
+                config.auth_ref = format!("password:{}", secret_value);
+                Ok(())
+            }
+            None => Err(XkError::SecretStoreError {
+                reason: format!("credential not found for key: {}", auth_ref),
+            }),
+        }
+    }
+
+    /// 解析 SSH 认证凭据
+    ///
+    /// `ConnectionConfig.auth_ref` 持久化时是 SecretStore 中的 key 名称（如 "conn/{id}/auth"），
+    /// 该方法从 SecretStore 读取实际凭据值并回写到 `config.auth_ref`，
+    /// 供 `SshSession::resolve_auth_from_config()` 解析。
+    ///
+    /// 约定的 SecretStore 值格式：
+    /// - `"password:<actual_password>"` → 密码认证
+    /// - `"key:<path>[:<passphrase>]"` → 密钥认证
+    ///
+    /// 如果 `auth_ref` 为空或已经是上述前缀格式，则跳过解析。
+    fn resolve_ssh_auth(&self, config: &mut ConnectionConfig) -> Result<()> {
+        let auth_ref = &config.auth_ref;
+
+        // 空值 → 无认证；已含前缀 → 已解析（如 test_connection 直传场景）
+        if auth_ref.is_empty()
+            || auth_ref.starts_with("password:")
+            || auth_ref.starts_with("key:")
+        {
+            return Ok(());
+        }
+
+        // 从 auth_ref 后缀推断认证类型
+        let is_key_auth = auth_ref.ends_with("_key");
+
+        // auth_ref 是 SecretStore key，查询实际凭据
+        match self.secrets.get(auth_ref)? {
+            Some(secret_value) => {
+                info!(auth_ref = %auth_ref, "resolved SSH auth from secret store");
+                if is_key_auth {
+                    // 前端存储格式: JSON {"private_key_path":"...","passphrase":"..."|null}
+                    // 转换为 key:<path>[:<passphrase>]
+                    if let Ok(parsed) =
+                        serde_json::from_str::<serde_json::Value>(&secret_value)
+                    {
+                        let path = parsed["private_key_path"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_string();
+                        let passphrase = parsed["passphrase"].as_str();
+                        config.auth_ref = match passphrase {
+                            Some(pp) => format!("key:{}:{}", path, pp),
+                            None => format!("key:{}", path),
+                        };
+                    } else {
+                        // fallback: treat raw value as key path
+                        config.auth_ref = format!("key:{}", secret_value);
+                    }
+                } else {
+                    // 密码认证：前端存储格式为原始密码字符串
+                    config.auth_ref = format!("password:{}", secret_value);
+                }
+                Ok(())
+            }
+            None => Err(XkError::SecretStoreError {
+                reason: format!("credential not found for key: {}", auth_ref),
+            }),
+        }
+    }
+
+    /// 解析 Telnet 认证凭据（与 FTP 逻辑相同：从 SecretStore 取密码注入 auth_ref）
+    fn resolve_telnet_auth(&self, config: &mut ConnectionConfig) -> Result<()> {
+        let auth_ref = &config.auth_ref;
+
+        if auth_ref.is_empty() || auth_ref.starts_with("password:") {
+            return Ok(());
+        }
+
+        match self.secrets.get(auth_ref)? {
+            Some(secret_value) => {
+                info!(auth_ref = %auth_ref, "resolved Telnet auth from secret store");
+                config.auth_ref = format!("password:{}", secret_value);
+                Ok(())
+            }
+            None => Err(XkError::SecretStoreError {
+                reason: format!("credential not found for key: {}", auth_ref),
+            }),
+        }
+    }
+
+    // ── AI + Exec ──
+
+    /// 在远程 SSH 会话上执行命令，返回 stdout/stderr/exit_code
+    pub async fn exec(&self, id: &str, cmd: &str) -> Result<ExecResult> {
+        let handle = self
+            .sessions
+            .get(id)
+            .ok_or_else(|| XkError::SessionNotFound(id.to_string()))?;
+        if handle.protocol != Protocol::Ssh {
+            return Err(XkError::Other("exec only supported for SSH sessions".into()));
+        }
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        handle
+            .cmd_tx
+            .send(SessionCommand::Exec(cmd.to_string(), reply_tx))
+            .await
+            .map_err(|_| XkError::Other("session command channel closed".into()))?;
+        reply_rx
+            .await
+            .map_err(|_| XkError::Other("exec reply dropped".into()))
+    }
+
+    /// 调用 AI Chat API（转发到 AiService）
+    pub async fn ai_chat(
+        &self,
+        config: &AiConfig,
+        api_key: &str,
+        messages: Vec<ChatMessage>,
+        tools: Option<Vec<ToolDefinition>>,
+    ) -> Result<xk_ai::AiResponse> {
+        self.ai.chat(config, api_key, messages, tools).await
+    }
+
+    // ── 端口转发隧道 ──
+
+    /// 启动端口转发隧道
+    pub async fn start_tunnel(&mut self, rule: &PortForwardRule) -> Result<TunnelId> {
+        // 收集活跃 SSH 会话信息供 resolve_ssh_ref 使用
+        let session_refs: HashMap<String, (Protocol, Option<SshClientRef>)> = self
+            .sessions
+            .iter()
+            .map(|(id, h)| {
+                (
+                    id.clone(),
+                    (h.protocol.clone(), h.ssh_client_ref.clone()),
+                )
+            })
+            .collect();
+
+        let ssh_ref =
+            tunnel::resolve_ssh_ref(&rule.transport, &session_refs, self.secrets.as_ref()).await?;
+        self.tunnel_manager.start(rule, ssh_ref).await
+    }
+
+    /// 停止端口转发隧道
+    pub async fn stop_tunnel(&mut self, id: &str) -> Result<()> {
+        self.tunnel_manager.stop(id).await
+    }
+
+    /// 列出所有运行中的隧道
+    pub fn list_tunnels(&self) -> Vec<(TunnelId, PortForwardRule, TunnelState)> {
+        self.tunnel_manager.list()
+    }
+
+    // ── Monitor / Batch / Snapshot ──
+
+    /// 采集系统指标（SSH exec 组合命令 → 解析）
+    pub async fn monitor_collect(&self, id: &str) -> Result<xk_monitor::SystemMetrics> {
+        let cmd = xk_monitor::collect_command();
+        let exec_result = self.exec(id, cmd).await?;
+        xk_monitor::parse_metrics(&exec_result.stdout).ok_or_else(|| {
+            XkError::Other("failed to parse monitor metrics".into())
+        })
+    }
+
+    /// 批量执行命令（逐一 exec，收集结果）
+    pub async fn batch_exec(
+        &self,
+        ids: &[String],
+        cmd: &str,
+    ) -> Vec<(String, Result<ExecResult>)> {
+        let mut results = Vec::with_capacity(ids.len());
+        for id in ids {
+            let result = self.exec(id, cmd).await;
+            results.push((id.clone(), result));
+        }
+        results
+    }
+
+    /// 快照采集：10 项系统信息
+    pub async fn snapshot_capture(
+        &self,
+        id: &str,
+    ) -> Result<Vec<SnapshotSection>> {
+        let sections = vec![
+            ("system", "系统信息", "uname -a && uptime"),
+            ("resources", "资源使用", "free -h && echo '---' && df -h"),
+            ("packages", "软件包", "dpkg -l 2>/dev/null | tail -20 || rpm -qa 2>/dev/null | tail -20 || echo 'N/A'"),
+            ("ports", "监听端口", "ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null || echo 'N/A'"),
+            ("crontab", "定时任务", "crontab -l 2>/dev/null || echo '无定时任务'"),
+            ("services", "服务状态", "systemctl list-units --type=service --state=running 2>/dev/null | head -30 || echo 'N/A'"),
+            ("confighash", "配置哈希", "md5sum /etc/passwd /etc/shadow /etc/ssh/sshd_config 2>/dev/null || echo 'N/A'"),
+            ("users", "用户列表", "cat /etc/passwd | grep -v nologin | grep -v false"),
+            ("firewall", "防火墙", "iptables -L -n 2>/dev/null || ufw status 2>/dev/null || firewall-cmd --list-all 2>/dev/null || echo '未检测到防火墙'"),
+            ("docker", "Docker", "docker ps -a 2>/dev/null || echo 'Docker 未安装'"),
+        ];
+
+        let mut result = Vec::with_capacity(sections.len());
+        for (key, label, cmd) in sections {
+            let data = match self.exec(id, cmd).await {
+                Ok(exec) => exec.stdout,
+                Err(e) => format!("采集失败: {}", e),
+            };
+            result.push(SnapshotSection {
+                key: key.to_string(),
+                label: label.to_string(),
+                data,
+            });
+        }
+        Ok(result)
+    }
+
+    /// 获取 StorageService 引用
+    pub fn storage(&self) -> &StorageService {
+        &self.storage
+    }
+
+    /// 清理已关闭的会话（cmd_tx 已关闭的）
+    pub fn cleanup_closed(&mut self) {
+        let before = self.sessions.len();
+        self.sessions.retain(|id, handle| {
+            let alive = !handle.cmd_tx.is_closed();
+            if !alive {
+                warn!(session_id = %id, "removing stale session");
+            }
+            alive
+        });
+        let removed = before - self.sessions.len();
+        if removed > 0 {
+            info!(removed, "cleaned up stale sessions");
+        }
+    }
+}

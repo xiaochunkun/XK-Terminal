@@ -1,0 +1,68 @@
+//! 会话抽象层：TerminalSession trait + 命令/事件定义
+
+use async_trait::async_trait;
+use tokio::sync::{mpsc, oneshot};
+
+use std::path::Path;
+
+use crate::error::Result;
+use crate::types::{ConnectionConfig, FileEntry, Protocol, SessionId};
+
+/// 会话运行状态
+#[derive(Debug, Clone)]
+pub enum SessionState {
+    Connecting,
+    Connected,
+    Disconnecting,
+    Disconnected { reason: Option<String> },
+    Error(String),
+}
+
+/// Actor 命令（UI → 会话）
+pub enum SessionCommand {
+    Write(Vec<u8>),
+    Resize { cols: u16, rows: u16 },
+    Exec(String, oneshot::Sender<ExecResult>),
+    Disconnect,
+}
+
+/// 远程命令执行结果
+#[derive(Debug, Clone)]
+pub struct ExecResult {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: i32,
+}
+
+/// Actor 事件（会话 → UI）
+pub enum SessionEvent {
+    Data(SessionId, Vec<u8>),
+    StateChanged(SessionId, SessionState),
+    Closed(SessionId),
+}
+
+/// 终端会话 trait（SSH / Telnet / Local 都实现）
+#[async_trait]
+pub trait TerminalSession: Send + Sync + 'static {
+    async fn connect(
+        config: &ConnectionConfig,
+        event_tx: mpsc::Sender<SessionEvent>,
+    ) -> Result<mpsc::Sender<SessionCommand>>
+    where
+        Self: Sized;
+
+    fn protocol(&self) -> Protocol;
+}
+
+/// 文件管理器 trait（SFTP 和 FTP 共用接口）
+#[async_trait]
+pub trait FileManager: Send + Sync {
+    async fn list(&self, path: &str) -> Result<Vec<FileEntry>>;
+    async fn mkdir(&self, path: &str) -> Result<()>;
+    async fn delete(&self, path: &str, is_dir: bool) -> Result<()>;
+    async fn rename(&self, old: &str, new: &str) -> Result<()>;
+    async fn download(&self, remote: &str, local: &Path) -> Result<()>;
+    async fn upload(&self, local: &Path, remote: &str) -> Result<()>;
+    async fn read_file(&self, path: &str) -> Result<String>;
+    async fn write_file(&self, path: &str, content: &str) -> Result<()>;
+}
