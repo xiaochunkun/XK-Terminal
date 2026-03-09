@@ -24,6 +24,11 @@ impl StorageService {
         dirs::config_dir().map(|d| d.join("xk-terminal"))
     }
 
+    /// 获取配置目录路径
+    pub fn config_dir(&self) -> &PathBuf {
+        &self.config_dir
+    }
+
     fn config_path(&self) -> PathBuf {
         self.config_dir.join("config.json")
     }

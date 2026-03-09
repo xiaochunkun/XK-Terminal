@@ -4,7 +4,7 @@
 //! M1 阶段仅支持 Local 协议，后续里程碑扩展 SSH / Telnet 等。
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
@@ -12,15 +12,15 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use xk_protocol::{
-    ConnectionConfig, FileEntry, FileManager, Protocol, Result, SessionCommand, SessionEvent,
-    SessionId, XkError,
+    AuthMethod, ConnectionConfig, FileEntry, FileManager, Protocol, Result, SessionCommand,
+    SessionEvent, SessionId, XkError,
 };
 use xk_storage::{SecretStore, StorageService};
 
 use xk_ftp::FtpSession;
 use xk_local::LocalSession;
 use xk_protocol::TerminalSession;
-use xk_ssh::{SftpFileManager, SshClientRef, SshSession};
+use xk_ssh::{HostKeyPendingMap, SftpFileManager, SshClientRef, SshSession, new_host_key_pending_map};
 use xk_telnet::TelnetSession;
 
 use xk_ai::{AiService, ToolDefinition};
@@ -55,6 +55,8 @@ pub struct SessionManager {
     secrets: Arc<dyn SecretStore>,
     ai: AiService,
     tunnel_manager: TunnelManager,
+    known_hosts_path: PathBuf,
+    pub host_key_pending: HostKeyPendingMap,
 }
 
 impl SessionManager {
@@ -63,6 +65,7 @@ impl SessionManager {
         storage: Arc<StorageService>,
         secrets: Arc<dyn SecretStore>,
     ) -> Self {
+        let known_hosts_path = storage.config_dir().join("known_hosts.json");
         Self {
             sessions: HashMap::new(),
             event_tx,
@@ -70,6 +73,8 @@ impl SessionManager {
             secrets,
             ai: AiService::new(),
             tunnel_manager: TunnelManager::new(),
+            known_hosts_path,
+            host_key_pending: new_host_key_pending_map(),
         }
     }
 
@@ -103,8 +108,14 @@ impl SessionManager {
             Protocol::Ssh => {
                 // 从 SecretStore 解析凭据，注入到 config.auth_ref
                 self.resolve_ssh_auth(&mut config)?;
+                self.resolve_jump_host_auth(&mut config)?;
                 let (cmd_tx, client_ref) =
-                    SshSession::connect_with_ref(&config, self.event_tx.clone()).await?;
+                    SshSession::connect_with_ref(
+                        &config,
+                        self.event_tx.clone(),
+                        Some(self.known_hosts_path.clone()),
+                        Some(self.host_key_pending.clone()),
+                    ).await?;
                 self.sessions.insert(
                     session_id.clone(),
                     SessionHandle {
@@ -382,6 +393,64 @@ impl SessionManager {
             }
             None => Err(XkError::SecretStoreError {
                 reason: format!("credential not found for key: {}", auth_ref),
+            }),
+        }
+    }
+
+    /// 解析跳板机认证凭据
+    ///
+    /// 从 SecretStore 读取跳板机的实际密码/密钥，填入 `jump_host.auth` 字段。
+    /// 逻辑与 `resolve_ssh_auth` 一致，key 命名约定：`{conn_id}_jump_pwd` / `{conn_id}_jump_key`
+    fn resolve_jump_host_auth(&self, config: &mut ConnectionConfig) -> Result<()> {
+        let jump = match config.jump_host.as_mut() {
+            Some(j) => j,
+            None => return Ok(()),
+        };
+
+        let auth_ref = &jump.auth_ref;
+
+        // 空值或已解析 → 跳过
+        if auth_ref.is_empty() {
+            return Ok(());
+        }
+        // 已经是直传格式（test_connection 场景）
+        if matches!(&jump.auth, AuthMethod::Password { .. } | AuthMethod::Key { .. }) {
+            return Ok(());
+        }
+
+        let is_key_auth = auth_ref.ends_with("_key");
+
+        match self.secrets.get(auth_ref)? {
+            Some(secret_value) => {
+                info!(auth_ref = %auth_ref, "resolved jump host auth from secret store");
+                if is_key_auth {
+                    if let Ok(parsed) =
+                        serde_json::from_str::<serde_json::Value>(&secret_value)
+                    {
+                        let path = parsed["private_key_path"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_string();
+                        let passphrase = parsed["passphrase"].as_str().map(|s| s.to_string());
+                        jump.auth = AuthMethod::Key {
+                            private_key_path: path,
+                            passphrase,
+                        };
+                    } else {
+                        jump.auth = AuthMethod::Key {
+                            private_key_path: secret_value,
+                            passphrase: None,
+                        };
+                    }
+                } else {
+                    jump.auth = AuthMethod::Password {
+                        password: secret_value,
+                    };
+                }
+                Ok(())
+            }
+            None => Err(XkError::SecretStoreError {
+                reason: format!("jump host credential not found for key: {}", auth_ref),
             }),
         }
     }

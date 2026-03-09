@@ -28,6 +28,7 @@ export interface JumpHost {
   port: number;
   username: string;
   auth: AuthMethod;
+  auth_ref: string;
 }
 
 export interface Tunnel {
@@ -49,6 +50,7 @@ export interface ConnectionConfig {
   tag_color: number | null;
   jump_host: JumpHost | null;
   tunnels: Tunnel[];
+  forward_agent: boolean;
   created_at: number;
   updated_at: number;
 }
@@ -297,6 +299,10 @@ export const api = {
 
   // ── Telnet ──
 
+  /** 响应主机密钥验证请求 */
+  hostKeyRespond: (sessionId: string, accept: boolean) =>
+    invoke<void>('host_key_respond', { session_id: sessionId, accept }),
+
   /** 创建 Telnet 终端会话，返回 sessionId */
   telnetConnect: (config: ConnectionConfig) =>
     invoke<SessionId>('telnet_connect', { config }),
@@ -403,6 +409,27 @@ export function onSessionClosed(
   cb: (id: SessionId) => void,
 ): Promise<UnlistenFn> {
   return listen<string>('session:closed', (event) => {
+    cb(event.payload);
+  });
+}
+
+/**
+ * 监听主机密钥验证请求
+ */
+export interface HostKeyVerifyPayload {
+  session_id: string;
+  host: string;
+  port: number;
+  key_type: string;
+  fingerprint: string;
+  is_new: boolean;
+  old_fingerprint: string | null;
+}
+
+export function onHostKeyVerify(
+  cb: (payload: HostKeyVerifyPayload) => void,
+): Promise<UnlistenFn> {
+  return listen<HostKeyVerifyPayload>('host_key:verify', (event) => {
     cb(event.payload);
   });
 }

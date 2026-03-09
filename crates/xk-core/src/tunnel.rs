@@ -59,9 +59,8 @@ impl TunnelManager {
                     .await?;
             }
             TunnelDirection::RemoteForward => {
-                return Err(XkError::Other(
-                    "RemoteForward not yet implemented (planned for M5)".into(),
-                ));
+                self.start_remote_forward(&tunnel_id, rule, ssh_ref, shutdown_rx)
+                    .await?;
             }
         }
 
@@ -98,6 +97,61 @@ impl TunnelManager {
             .iter()
             .map(|(id, h)| (id.clone(), h.rule.clone(), h.state.clone()))
             .collect()
+    }
+
+    // ── RemoteForward (-R) ──
+
+    async fn start_remote_forward(
+        &self,
+        tunnel_id: &str,
+        rule: &PortForwardRule,
+        ssh_ref: SshClientRef,
+        mut shutdown_rx: mpsc::Receiver<()>,
+    ) -> Result<()> {
+        let remote_port = rule.remote_port;
+        let local_host = if rule.remote_host.is_empty() {
+            "127.0.0.1".to_string()
+        } else {
+            rule.remote_host.clone()
+        };
+        let local_port = rule.local_port;
+
+        // 注册 RemoteForward 映射（handler 回调中使用）
+        {
+            let mut map = ssh_ref.remote_forwards.lock().await;
+            map.insert(remote_port as u32, (local_host.clone(), local_port));
+        }
+
+        // 请求远端监听
+        ssh_ref
+            .tcpip_forward("0.0.0.0", remote_port as u32)
+            .await
+            .map_err(|e| {
+                XkError::Other(format!(
+                    "tcpip_forward remote port {}: {e}",
+                    remote_port
+                ))
+            })?;
+
+        let tid = tunnel_id.to_string();
+        let ssh = ssh_ref.clone();
+        let rp = remote_port;
+
+        // 后台 task 等待 shutdown 信号
+        tokio::spawn(async move {
+            info!(tunnel_id = %tid, remote_port = rp, "RemoteForward active, waiting for shutdown");
+            let _ = shutdown_rx.recv().await;
+            // 取消远端监听
+            if let Err(e) = ssh.cancel_tcpip_forward("0.0.0.0", rp as u32).await {
+                warn!(tunnel_id = %tid, error = %e, "cancel_tcpip_forward failed");
+            }
+            // 清理映射
+            let mut map = ssh.remote_forwards.lock().await;
+            map.remove(&(rp as u32));
+            info!(tunnel_id = %tid, "RemoteForward stopped");
+        });
+
+        Ok(())
     }
 
     // ── LocalForward (-L) ──
@@ -379,6 +433,7 @@ pub async fn resolve_ssh_ref(
                 tag_color: None,
                 jump_host: jump_host.clone(),
                 tunnels: vec![],
+                forward_agent: false,
                 created_at: 0,
                 updated_at: 0,
             };
@@ -387,7 +442,7 @@ pub async fn resolve_ssh_ref(
             resolve_standalone_auth(&mut config, secrets)?;
 
             let label = format!("tunnel-standalone-{host}:{port}");
-            SshSession::connect_handle_only(&config, &label).await
+            SshSession::connect_handle_only(&config, &label, None, None).await
         }
     }
 }

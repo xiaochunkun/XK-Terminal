@@ -42,6 +42,34 @@ pub fn spawn_event_bridge(app: AppHandle, mut event_rx: mpsc::Receiver<SessionEv
                         error!(session_id = %id, error = %e, "emit session:closed failed");
                     }
                 }
+                SessionEvent::HostKeyVerify {
+                    session_id,
+                    host,
+                    port,
+                    key_type,
+                    fingerprint,
+                    is_new,
+                    old_fingerprint,
+                } => {
+                    debug!(
+                        session_id = %session_id,
+                        host = %host,
+                        is_new,
+                        "host key verify request"
+                    );
+                    let payload = serde_json::json!({
+                        "session_id": session_id,
+                        "host": host,
+                        "port": port,
+                        "key_type": key_type,
+                        "fingerprint": fingerprint,
+                        "is_new": is_new,
+                        "old_fingerprint": old_fingerprint,
+                    });
+                    if let Err(e) = app.emit("host_key:verify", &payload) {
+                        error!(session_id = %session_id, error = %e, "emit host_key:verify failed");
+                    }
+                }
             }
         }
     });

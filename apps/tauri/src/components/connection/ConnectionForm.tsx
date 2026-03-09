@@ -12,6 +12,7 @@ import {
   IconConnTelnet,
   IconConnRDP,
   IconConnVNC,
+  IconChevronDown,
 } from '../../lib/icons';
 
 // ---------------------------------------------------------------------------
@@ -83,6 +84,20 @@ export default function ConnectionForm({
   const [testResult, setTestResult] = useState<'success' | 'error' | null>(null);
   const [saving, setSaving] = useState(false);
 
+  // Jump host state
+  const [jumpEnabled, setJumpEnabled] = useState(!!initial?.jump_host);
+  const [jumpHost, setJumpHost] = useState(initial?.jump_host?.host ?? '');
+  const [jumpPort, setJumpPort] = useState(initial?.jump_host?.port ?? 22);
+  const [jumpUsername, setJumpUsername] = useState(initial?.jump_host?.username ?? '');
+  const [jumpAuthType, setJumpAuthType] = useState<AuthType>(
+    initial?.jump_host?.auth_ref?.endsWith('_key') ? 'key' : 'password',
+  );
+  const [jumpPassword, setJumpPassword] = useState('');
+  const [jumpKeyPath, setJumpKeyPath] = useState('');
+  const [jumpPassphrase, setJumpPassphrase] = useState('');
+  const [jumpExpanded, setJumpExpanded] = useState(!!initial?.jump_host);
+  const [forwardAgent, setForwardAgent] = useState(initial?.forward_agent ?? false);
+
   const connId = initial?.id ?? crypto.randomUUID();
 
   // 切换协议时调整默认端口和认证方式
@@ -95,6 +110,7 @@ export default function ConnectionForm({
   const buildConfig = useCallback((): ConnectionConfig => {
     const now = Date.now();
     const authSuffix = authType === 'key' ? '_key' : '_pwd';
+    const jumpAuthSuffix = jumpAuthType === 'key' ? '_jump_key' : '_jump_pwd';
     return {
       id: connId,
       name: name.trim() || `${username}@${host}`,
@@ -105,12 +121,19 @@ export default function ConnectionForm({
       auth_ref: `${connId}${authSuffix}`,
       group_id: groupId || null,
       tag_color: tagColor,
-      jump_host: null,
+      jump_host: (jumpEnabled && protocol === 'ssh' && jumpHost.trim()) ? {
+        host: jumpHost.trim(),
+        port: jumpPort,
+        username: jumpUsername.trim(),
+        auth: { type: 'None' },
+        auth_ref: `${connId}${jumpAuthSuffix}`,
+      } : null,
       tunnels: [],
+      forward_agent: protocol === 'ssh' ? forwardAgent : false,
       created_at: initial?.created_at ?? now,
       updated_at: now,
     };
-  }, [connId, name, host, port, username, authType, groupId, tagColor, initial, protocol]);
+  }, [connId, name, host, port, username, authType, groupId, tagColor, initial, protocol, jumpEnabled, jumpHost, jumpPort, jumpUsername, jumpAuthType, forwardAgent]);
 
   const getSecretValue = (): string => {
     if (authType === 'password') return password;
@@ -130,6 +153,11 @@ export default function ConnectionForm({
         ? password.length > 0 || mode === 'edit' || protocol === 'ftp' || protocol === 'telnet'
         : keyPath.trim().length > 0));
 
+  const getJumpSecretValue = (): string => {
+    if (jumpAuthType === 'password') return jumpPassword;
+    return JSON.stringify({ private_key_path: jumpKeyPath, passphrase: jumpPassphrase || null });
+  };
+
   async function handleTest() {
     if (!isValid) return;
     setTesting(true);
@@ -144,6 +172,18 @@ export default function ConnectionForm({
         config.auth_ref = passphrase
           ? `key:${keyPath}:${passphrase}`
           : `key:${keyPath}`;
+      }
+      // 跳板机直传认证信息
+      if (config.jump_host) {
+        if (jumpAuthType === 'password') {
+          config.jump_host.auth = { type: 'Password', password: jumpPassword };
+        } else {
+          config.jump_host.auth = {
+            type: 'Key',
+            private_key_path: jumpKeyPath,
+            passphrase: jumpPassphrase || undefined,
+          };
+        }
       }
       await api.testConnection(config);
       setTestResult('success');
@@ -166,10 +206,16 @@ export default function ConnectionForm({
       const hasNewSecret =
         authType === 'password' ? password.length > 0 : keyPath.trim().length > 0;
 
+      // Jump host secret
+      const jumpSecret = getJumpSecretValue();
+      const hasJumpSecret = jumpEnabled && (
+        jumpAuthType === 'password' ? jumpPassword.length > 0 : jumpKeyPath.trim().length > 0
+      );
+
       if (mode === 'create') {
-        await useConnectionStore.getState().addConnection(config, hasNewSecret ? secret : undefined);
+        await useConnectionStore.getState().addConnection(config, hasNewSecret ? secret : undefined, hasJumpSecret ? jumpSecret : undefined);
       } else {
-        await useConnectionStore.getState().updateConnection(config, hasNewSecret ? secret : undefined);
+        await useConnectionStore.getState().updateConnection(config, hasNewSecret ? secret : undefined, hasJumpSecret ? jumpSecret : undefined);
       }
       showToast({
         type: 'success',
@@ -350,6 +396,127 @@ export default function ConnectionForm({
                 </div>
               )}
             </Field>
+          )}
+
+          {/* SSH Agent Forwarding */}
+          {protocol === 'ssh' && (
+            <label className="flex items-center gap-2 text-xs text-text2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={forwardAgent}
+                onChange={(e) => setForwardAgent(e.target.checked)}
+                className="accent-primary"
+              />
+              转发 SSH Agent（-A）
+            </label>
+          )}
+
+          {/* Jump Host (SSH only) */}
+          {protocol === 'ssh' && (
+            <div className="border border-border rounded-md overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  setJumpExpanded(!jumpExpanded);
+                  if (!jumpEnabled) setJumpEnabled(true);
+                }}
+                className="flex items-center justify-between w-full px-3 py-2 text-xs text-text2 hover:bg-bg-hover/50 transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={jumpEnabled}
+                    onChange={(e) => {
+                      e.stopPropagation();
+                      setJumpEnabled(e.target.checked);
+                      if (e.target.checked) setJumpExpanded(true);
+                    }}
+                    className="accent-primary"
+                  />
+                  <span>跳板机（ProxyJump）</span>
+                </div>
+                <IconChevronDown
+                  size={14}
+                  className={`transition-transform ${jumpExpanded ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {jumpExpanded && jumpEnabled && (
+                <div className="px-3 pb-3 pt-1 space-y-3 border-t border-border">
+                  <div className="flex gap-3">
+                    <Field label="跳板机主机" className="flex-1">
+                      <input
+                        type="text"
+                        value={jumpHost}
+                        onChange={(e) => setJumpHost(e.target.value)}
+                        placeholder="jump.example.com"
+                        className="form-input"
+                      />
+                    </Field>
+                    <Field label="端口" className="w-20">
+                      <input
+                        type="number"
+                        value={jumpPort}
+                        onChange={(e) => setJumpPort(Number(e.target.value) || 22)}
+                        min={1}
+                        max={65535}
+                        className="form-input"
+                      />
+                    </Field>
+                  </div>
+                  <Field label="用户名">
+                    <input
+                      type="text"
+                      value={jumpUsername}
+                      onChange={(e) => setJumpUsername(e.target.value)}
+                      placeholder="root"
+                      className="form-input"
+                    />
+                  </Field>
+                  <Field label="认证方式">
+                    <div className="flex gap-1 mb-2">
+                      <AuthTab
+                        active={jumpAuthType === 'password'}
+                        icon={<IconLock size={14} />}
+                        label="密码"
+                        onClick={() => setJumpAuthType('password')}
+                      />
+                      <AuthTab
+                        active={jumpAuthType === 'key'}
+                        icon={<IconFileKey size={14} />}
+                        label="密钥"
+                        onClick={() => setJumpAuthType('key')}
+                      />
+                    </div>
+                    {jumpAuthType === 'password' ? (
+                      <input
+                        type="password"
+                        value={jumpPassword}
+                        onChange={(e) => setJumpPassword(e.target.value)}
+                        placeholder={mode === 'edit' ? '留空则保持原密码' : '输入密码'}
+                        className="form-input"
+                      />
+                    ) : (
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          value={jumpKeyPath}
+                          onChange={(e) => setJumpKeyPath(e.target.value)}
+                          placeholder="私钥路径"
+                          className="form-input"
+                        />
+                        <input
+                          type="password"
+                          value={jumpPassphrase}
+                          onChange={(e) => setJumpPassphrase(e.target.value)}
+                          placeholder="密钥口令（可选）"
+                          className="form-input"
+                        />
+                      </div>
+                    )}
+                  </Field>
+                </div>
+              )}
+            </div>
           )}
 
           {/* Group */}

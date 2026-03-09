@@ -36,6 +36,9 @@ pub struct JumpHost {
     pub port: u16,
     pub username: String,
     pub auth: AuthMethod,
+    /// 密钥链引用（持久化用，格式同 ConnectionConfig.auth_ref）
+    #[serde(default)]
+    pub auth_ref: String,
 }
 
 /// SSH 隧道配置（附属于连接）
@@ -69,6 +72,9 @@ pub struct ConnectionConfig {
     pub tag_color: Option<u8>,
     pub jump_host: Option<JumpHost>,
     pub tunnels: Vec<Tunnel>,
+    /// SSH Agent 转发开关
+    #[serde(default)]
+    pub forward_agent: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }

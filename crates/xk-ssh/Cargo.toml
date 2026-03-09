@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 xk-protocol = { path = "../xk-protocol" }
+xk-storage = { path = "../xk-storage" }
 tokio = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }

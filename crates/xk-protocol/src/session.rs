@@ -39,6 +39,18 @@ pub enum SessionEvent {
     Data(SessionId, Vec<u8>),
     StateChanged(SessionId, SessionState),
     Closed(SessionId),
+    /// 主机密钥验证请求（首次连接 / 密钥变更）
+    HostKeyVerify {
+        session_id: SessionId,
+        host: String,
+        port: u16,
+        key_type: String,
+        fingerprint: String,
+        /// true = 首次连接（unknown），false = 密钥变更（mismatch）
+        is_new: bool,
+        /// 密钥变更时，旧指纹
+        old_fingerprint: Option<String>,
+    },
 }
 
 /// 终端会话 trait（SSH / Telnet / Local 都实现）

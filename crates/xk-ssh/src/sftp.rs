@@ -24,6 +24,8 @@ impl SftpFileManager {
     pub async fn from_ssh(client_ref: &SshClientRef) -> Result<Self> {
         let channel = client_ref
             .handle
+            .lock()
+            .await
             .channel_open_session()
             .await
             .map_err(|e| XkError::SftpError {

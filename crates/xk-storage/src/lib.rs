@@ -1,9 +1,11 @@
 //! XK-Terminal 数据持久化（配置/连接/密钥链）
 
 pub mod config;
+pub mod known_hosts;
 pub mod secret;
 
 pub use config::StorageService;
+pub use known_hosts::{KnownHostsStore, HostKeyLookup, lookup_host_key, add_host_key};
 pub use secret::{PlainTextSecretStore, SecretStore};
 #[cfg(windows)]
 pub use secret::WindowsSecretStore;

@@ -11,6 +11,7 @@ import { useConnectionStore } from './stores/connectionStore';
 import { useTunnelStore } from './stores/tunnelStore';
 import ToastContainer from './components/shared/Toast';
 import CommandPalette from './components/shared/CommandPalette';
+import HostKeyDialog from './components/shared/HostKeyDialog';
 import ConnectionForm from './components/connection/ConnectionForm';
 
 function App() {
@@ -56,6 +57,9 @@ function App() {
 
       {/* 命令面板（Ctrl+K 触发） */}
       <CommandPalette />
+
+      {/* 主机密钥验证对话框 */}
+      <HostKeyDialog />
 
       {/* 全局新建连接表单（Ctrl+N 触发） */}
       {showConnectionForm && (

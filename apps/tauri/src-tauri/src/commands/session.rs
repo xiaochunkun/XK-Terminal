@@ -25,6 +25,7 @@ pub async fn local_connect(
         tag_color: None,
         jump_host: None,
         tunnels: vec![],
+        forward_agent: false,
         created_at: 0,
         updated_at: 0,
     };
@@ -109,5 +110,23 @@ pub async fn test_connection(
             Ok("连接成功".into())
         }
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// 响应主机密钥验证请求（前端弹窗确认后调用）
+#[tauri::command]
+pub async fn host_key_respond(
+    state: State<'_, Arc<Mutex<SessionManager>>>,
+    session_id: String,
+    accept: bool,
+) -> Result<(), String> {
+    let mgr = state.lock().await;
+    let pending = &mgr.host_key_pending;
+    let mut map = pending.lock().await;
+    if let Some(tx) = map.remove(&session_id) {
+        let _ = tx.send(accept);
+        Ok(())
+    } else {
+        Err(format!("no pending host key verify for session: {session_id}"))
     }
 }

@@ -6899,12 +6899,14 @@ dependencies = [
  "tokio",
  "tracing",
  "xk-protocol",
+ "xk-storage",
 ]
 
 [[package]]
 name = "xk-storage"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dirs 5.0.1",
  "keyring",
  "serde",

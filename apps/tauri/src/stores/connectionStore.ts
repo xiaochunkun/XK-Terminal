@@ -8,8 +8,8 @@ interface ConnectionStore {
 
   loadAll: () => Promise<void>;
 
-  addConnection: (conn: ConnectionConfig, password?: string) => Promise<void>;
-  updateConnection: (conn: ConnectionConfig, password?: string) => Promise<void>;
+  addConnection: (conn: ConnectionConfig, password?: string, jumpSecret?: string) => Promise<void>;
+  updateConnection: (conn: ConnectionConfig, password?: string, jumpSecret?: string) => Promise<void>;
   removeConnection: (id: string) => Promise<void>;
 
   addGroup: (group: Group) => Promise<void>;
@@ -40,17 +40,23 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
     }
   },
 
-  addConnection: async (conn, password) => {
+  addConnection: async (conn, password, jumpSecret) => {
     if (password) {
       await api.setSecret(conn.auth_ref, password);
+    }
+    if (jumpSecret && conn.jump_host?.auth_ref) {
+      await api.setSecret(conn.jump_host.auth_ref, jumpSecret);
     }
     await api.saveConnection(conn);
     set((s) => ({ connections: [...s.connections, conn] }));
   },
 
-  updateConnection: async (conn, password) => {
+  updateConnection: async (conn, password, jumpSecret) => {
     if (password) {
       await api.setSecret(conn.auth_ref, password);
+    }
+    if (jumpSecret && conn.jump_host?.auth_ref) {
+      await api.setSecret(conn.jump_host.auth_ref, jumpSecret);
     }
     await api.saveConnection(conn);
     set((s) => ({
@@ -62,6 +68,9 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
     const conn = get().connections.find((c) => c.id === id);
     if (conn?.auth_ref) {
       await api.deleteSecret(conn.auth_ref).catch(() => {});
+    }
+    if (conn?.jump_host?.auth_ref) {
+      await api.deleteSecret(conn.jump_host.auth_ref).catch(() => {});
     }
     await api.deleteConnection(id);
     set((s) => ({

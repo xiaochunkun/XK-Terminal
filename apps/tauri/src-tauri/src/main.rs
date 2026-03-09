@@ -47,6 +47,7 @@ fn main() {
             commands::session::ftp_connect,
             commands::session::telnet_connect,
             commands::session::test_connection,
+            commands::session::host_key_respond,
             commands::storage::get_connections,
             commands::storage::save_connection,
             commands::storage::delete_connection,
