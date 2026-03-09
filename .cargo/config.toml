@@ -7,8 +7,22 @@ linker = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\to
 [target.x86_64-linux-android]
 linker = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\x86_64-linux-android26-clang.cmd"
 
+# HarmonyOS NEXT (OHOS) NDK 交叉编译配置
+# 安装 DevEco Studio 后，设置 OHOS_SDK_HOME 环境变量指向 SDK 根目录
+# 例如: C:\Users\12408\AppData\Local\OpenHarmony\Sdk\12\native
+# 使用前需执行: $env:OHOS_SDK_HOME = "C:\path\to\ohos-sdk\native"
+
+[target.aarch64-unknown-linux-ohos]
+linker = "C:\\Users\\12408\\AppData\\Local\\OpenHarmony\\Sdk\\12\\native\\llvm\\bin\\clang.exe"
+rustflags = [
+    "-C", "link-arg=--target=aarch64-linux-ohos",
+    "-C", "link-arg=--sysroot=C:\\Users\\12408\\AppData\\Local\\OpenHarmony\\Sdk\\12\\native\\sysroot",
+]
+
 [env]
 CC_aarch64_linux_android = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\aarch64-linux-android26-clang.cmd"
 AR_aarch64_linux_android = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\llvm-ar.exe"
 CC_x86_64_linux_android = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\x86_64-linux-android26-clang.cmd"
 AR_x86_64_linux_android = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\llvm-ar.exe"
+CC_aarch64_unknown_linux_ohos = "C:\\Users\\12408\\AppData\\Local\\OpenHarmony\\Sdk\\12\\native\\llvm\\bin\\clang.exe"
+AR_aarch64_unknown_linux_ohos = "C:\\Users\\12408\\AppData\\Local\\OpenHarmony\\Sdk\\12\\native\\llvm\\bin\\llvm-ar.exe"

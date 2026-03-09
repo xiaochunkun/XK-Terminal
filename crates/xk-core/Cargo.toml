@@ -27,7 +27,7 @@ tracing = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
 chrono = { workspace = true }
 
-# 桌面端专用（portable-pty 不支持 Android，launcher 启动桌面程序）
-[target.'cfg(not(target_os = "android"))'.dependencies]
+# 桌面端专用（portable-pty 不支持 Android/OHOS，launcher 启动桌面程序）
+[target.'cfg(all(not(target_os = "android"), not(target_env = "ohos")))'.dependencies]
 xk-local = { path = "../xk-local" }
 xk-launcher = { path = "../xk-launcher" }

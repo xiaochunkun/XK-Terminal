@@ -1,0 +1,13 @@
+# DevEco Studio
+.preview/
+.hvigor/
+build/
+node_modules/
+oh_modules/
+local.properties
+*.har
+*.hap
+*.hsp
+
+# Native libs (built from Rust)
+entry/libs/arm64-v8a/*.so

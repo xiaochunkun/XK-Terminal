@@ -10,6 +10,13 @@ serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 async-trait = { workspace = true }
-suppaftp = { workspace = true }
 chrono = { workspace = true }
 futures-lite = { workspace = true }
+
+# 非 OHOS：带 TLS（async-rustls）
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+suppaftp = { version = "6", features = ["async-rustls"] }
+
+# OHOS：不带 TLS（futures-rustls 依赖 aws-lc-sys 无法交叉编译）
+[target.'cfg(target_env = "ohos")'.dependencies]
+suppaftp = { version = "6", features = ["async"], default-features = false }

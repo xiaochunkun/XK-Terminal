@@ -111,7 +111,7 @@ pub enum TunnelTransport {
 }
 
 /// 隧道运行状态
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum TunnelState {
     Starting,
     Active { connected_since: i64 },

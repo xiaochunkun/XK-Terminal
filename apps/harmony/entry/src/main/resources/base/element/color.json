@@ -1,0 +1,24 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#1E1E2E"
+    },
+    {
+      "name": "surface",
+      "value": "#1E1E2E"
+    },
+    {
+      "name": "surface_variant",
+      "value": "#313244"
+    },
+    {
+      "name": "primary",
+      "value": "#89B4FA"
+    },
+    {
+      "name": "on_surface",
+      "value": "#CDD6F4"
+    }
+  ]
+}

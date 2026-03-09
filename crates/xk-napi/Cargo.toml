@@ -1,0 +1,27 @@
+[package]
+name = "xk-napi"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+xk-core = { path = "../xk-core" }
+xk-protocol = { path = "../xk-protocol" }
+xk-storage = { path = "../xk-storage" }
+xk-ai = { path = "../xk-ai" }
+xk-monitor = { path = "../xk-monitor" }
+
+napi = { version = "2", features = ["async", "napi6"] }
+napi-derive = "2"
+
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+
+[build-dependencies]
+napi-build = "2"

@@ -18,7 +18,7 @@ use xk_protocol::{
 use xk_storage::{SecretStore, StorageService};
 
 use xk_ftp::FtpSession;
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), not(target_env = "ohos")))]
 use xk_local::LocalSession;
 use xk_protocol::TerminalSession;
 use xk_ssh::{HostKeyPendingMap, SftpFileManager, SshClientRef, SshSession, new_host_key_pending_map};
@@ -93,7 +93,7 @@ impl SessionManager {
         );
 
         match config.protocol {
-            #[cfg(not(target_os = "android"))]
+            #[cfg(all(not(target_os = "android"), not(target_env = "ohos")))]
             Protocol::Local => {
                 let cmd_tx = LocalSession::connect(&config, self.event_tx.clone()).await?;
                 self.sessions.insert(

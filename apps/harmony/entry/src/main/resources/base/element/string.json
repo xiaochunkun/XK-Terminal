@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "XK-Terminal 主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "XK-Terminal 智能终端"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "XK-Terminal"
+    }
+  ]
+}
