@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -27,11 +28,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import top.mcplugin.terminal.R
-import top.mcplugin.terminal.ui.screens.ConnectionsScreen
+import top.mcplugin.terminal.data.ConnectionViewModel
+import top.mcplugin.terminal.data.TerminalViewModel
+import top.mcplugin.terminal.ui.screens.ConnectionFormScreen
+import top.mcplugin.terminal.ui.screens.ConnectionListScreen
 import top.mcplugin.terminal.ui.screens.SettingsScreen
 import top.mcplugin.terminal.ui.screens.TerminalScreen
-import top.mcplugin.terminal.data.TerminalViewModel
-import androidx.lifecycle.viewmodel.compose.viewModel
 
 sealed class Screen(val route: String, val labelRes: Int, val icon: ImageVector) {
     data object Connections : Screen("connections", R.string.tab_connections, Icons.Default.Cable)
@@ -47,9 +49,8 @@ fun AppNavigation() {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
-
-    // 共享 TerminalViewModel（跨 tab 共享会话状态）
     val terminalViewModel: TerminalViewModel = viewModel()
+    val connectionViewModel: ConnectionViewModel = viewModel()
 
     Scaffold(
         bottomBar = {
@@ -65,7 +66,7 @@ fun AppNavigation() {
                                 launchSingleTop = true
                                 restoreState = true
                             }
-                        }
+                        },
                     )
                 }
             }
@@ -77,14 +78,29 @@ fun AppNavigation() {
             modifier = Modifier.padding(innerPadding),
         ) {
             composable(Screen.Connections.route) {
-                ConnectionsScreen(
-                    viewModel = terminalViewModel,
-                    onConnected = {
+                ConnectionListScreen(
+                    connectionVm = connectionViewModel,
+                    onAddNew = { navController.navigate("connection_form") },
+                    onConnect = { conn ->
+                        terminalViewModel.connectSsh(
+                            name = conn.name,
+                            host = conn.host,
+                            port = conn.port.toInt(),
+                            username = conn.username,
+                            password = "",
+                        )
                         navController.navigate(Screen.Terminal.route) {
                             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                             launchSingleTop = true
                         }
                     },
+                )
+            }
+            composable("connection_form") {
+                ConnectionFormScreen(
+                    connectionVm = connectionViewModel,
+                    onBack = { navController.popBackStack() },
+                    onSaved = { navController.popBackStack() },
                 )
             }
             composable(Screen.Terminal.route) { TerminalScreen(viewModel = terminalViewModel) }

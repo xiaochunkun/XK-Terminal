@@ -805,6 +805,32 @@ internal open class UniffiVTableCallbackInterfaceMobileSessionCallback(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -834,10 +860,36 @@ internal interface UniffiLib : Library {
     ): Pointer
     fun uniffi_xk_core_fn_method_mobilesessionmanager_connect(`ptr`: Pointer,`config`: RustBuffer.ByValue,
     ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_connect_saved(`ptr`: Pointer,`id`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_delete_connection(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     fun uniffi_xk_core_fn_method_mobilesessionmanager_disconnect(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,
     ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_file_delete(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`isDir`: Byte,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_file_download(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`remotePath`: RustBuffer.ByValue,`localPath`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_file_list(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_file_mkdir(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_file_read(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_file_rename(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`oldPath`: RustBuffer.ByValue,`newPath`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_file_upload(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`localPath`: RustBuffer.ByValue,`remotePath`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_file_write(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_init_sftp(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_list_connections(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_xk_core_fn_method_mobilesessionmanager_resize(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`cols`: Short,`rows`: Short,
     ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_save_connection(`ptr`: Pointer,`conn`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     fun uniffi_xk_core_fn_method_mobilesessionmanager_session_count(`ptr`: Pointer,
     ): Long
     fun uniffi_xk_core_fn_method_mobilesessionmanager_write(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,
@@ -964,9 +1016,35 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_xk_core_checksum_method_mobilesessionmanager_connect(
     ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_connect_saved(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_delete_connection(
+    ): Short
     fun uniffi_xk_core_checksum_method_mobilesessionmanager_disconnect(
     ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_file_delete(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_file_download(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_file_list(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_file_mkdir(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_file_read(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_file_rename(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_file_upload(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_file_write(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_init_sftp(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_list_connections(
+    ): Short
     fun uniffi_xk_core_checksum_method_mobilesessionmanager_resize(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_save_connection(
     ): Short
     fun uniffi_xk_core_checksum_method_mobilesessionmanager_session_count(
     ): Short
@@ -1009,10 +1087,49 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_connect() != 4470.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_connect_saved() != 39332.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_delete_connection() != 18973.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_disconnect() != 14024.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_file_delete() != 296.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_file_download() != 16806.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_file_list() != 28231.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_file_mkdir() != 56970.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_file_read() != 54013.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_file_rename() != 59742.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_file_upload() != 54925.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_file_write() != 3655.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_init_sftp() != 14993.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_list_connections() != 17490.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_resize() != 41471.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_save_connection() != 9179.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_session_count() != 8085.toShort()) {
@@ -1132,6 +1249,29 @@ object NoPointer
 /**
  * @suppress
  */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterUShort: FfiConverter<UShort, Short> {
     override fun lift(value: Short): UShort {
         return value.toUShort()
@@ -1172,6 +1312,52 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterLong: FfiConverter<Long, Long> {
+    override fun lift(value: Long): Long {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Long {
+        return buf.getLong()
+    }
+
+    override fun lower(value: Long): Long {
+        return value
+    }
+
+    override fun allocationSize(value: Long) = 8UL
+
+    override fun write(value: Long, buf: ByteBuffer) {
+        buf.putLong(value)
     }
 }
 
@@ -1447,14 +1633,79 @@ public interface MobileSessionManagerInterface {
     suspend fun `connect`(`config`: MobileConnectionConfig): kotlin.String
     
     /**
+     * 使用保存的连接配置创建会话
+     */
+    suspend fun `connectSaved`(`id`: kotlin.String, `password`: kotlin.String): kotlin.String
+    
+    /**
+     * 删除连接
+     */
+    fun `deleteConnection`(`id`: kotlin.String)
+    
+    /**
      * 断开会话
      */
     suspend fun `disconnect`(`sessionId`: kotlin.String)
     
     /**
+     * 删除文件/目录
+     */
+    suspend fun `fileDelete`(`sessionId`: kotlin.String, `path`: kotlin.String, `isDir`: kotlin.Boolean)
+    
+    /**
+     * 下载文件（远程路径 → 本地路径）
+     */
+    suspend fun `fileDownload`(`sessionId`: kotlin.String, `remotePath`: kotlin.String, `localPath`: kotlin.String)
+    
+    /**
+     * 列出目录内容
+     */
+    suspend fun `fileList`(`sessionId`: kotlin.String, `path`: kotlin.String): List<MobileFileEntry>
+    
+    /**
+     * 创建目录
+     */
+    suspend fun `fileMkdir`(`sessionId`: kotlin.String, `path`: kotlin.String)
+    
+    /**
+     * 读取文本文件
+     */
+    suspend fun `fileRead`(`sessionId`: kotlin.String, `path`: kotlin.String): kotlin.String
+    
+    /**
+     * 重命名
+     */
+    suspend fun `fileRename`(`sessionId`: kotlin.String, `oldPath`: kotlin.String, `newPath`: kotlin.String)
+    
+    /**
+     * 上传文件（本地路径 → 远程路径）
+     */
+    suspend fun `fileUpload`(`sessionId`: kotlin.String, `localPath`: kotlin.String, `remotePath`: kotlin.String)
+    
+    /**
+     * 写入文本文件
+     */
+    suspend fun `fileWrite`(`sessionId`: kotlin.String, `path`: kotlin.String, `content`: kotlin.String)
+    
+    /**
+     * 初始化 SSH 会话的 SFTP 子系统
+     */
+    suspend fun `initSftp`(`sessionId`: kotlin.String)
+    
+    /**
+     * 列出所有保存的连接
+     */
+    fun `listConnections`(): List<MobileSavedConnection>
+    
+    /**
      * 调整终端大小
      */
     suspend fun `resize`(`sessionId`: kotlin.String, `cols`: kotlin.UShort, `rows`: kotlin.UShort)
+    
+    /**
+     * 保存连接配置（新建或更新）
+     */
+    fun `saveConnection`(`conn`: MobileSavedConnection, `password`: kotlin.String?)
     
     /**
      * 活跃会话数
@@ -1593,6 +1844,45 @@ open class MobileSessionManager: Disposable, AutoCloseable, MobileSessionManager
 
     
     /**
+     * 使用保存的连接配置创建会话
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `connectSaved`(`id`: kotlin.String, `password`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_connect_saved(
+                thisPtr,
+                FfiConverterString.lower(`id`),FfiConverterString.lower(`password`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 删除连接
+     */
+    @Throws(MobileException::class)override fun `deleteConnection`(`id`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_delete_connection(
+        it, FfiConverterString.lower(`id`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * 断开会话
      */
     @Throws(MobileException::class)
@@ -1618,6 +1908,245 @@ open class MobileSessionManager: Disposable, AutoCloseable, MobileSessionManager
 
     
     /**
+     * 删除文件/目录
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fileDelete`(`sessionId`: kotlin.String, `path`: kotlin.String, `isDir`: kotlin.Boolean) {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_file_delete(
+                thisPtr,
+                FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`path`),FfiConverterBoolean.lower(`isDir`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 下载文件（远程路径 → 本地路径）
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fileDownload`(`sessionId`: kotlin.String, `remotePath`: kotlin.String, `localPath`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_file_download(
+                thisPtr,
+                FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`remotePath`),FfiConverterString.lower(`localPath`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 列出目录内容
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fileList`(`sessionId`: kotlin.String, `path`: kotlin.String) : List<MobileFileEntry> {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_file_list(
+                thisPtr,
+                FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`path`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeMobileFileEntry.lift(it) },
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 创建目录
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fileMkdir`(`sessionId`: kotlin.String, `path`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_file_mkdir(
+                thisPtr,
+                FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`path`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 读取文本文件
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fileRead`(`sessionId`: kotlin.String, `path`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_file_read(
+                thisPtr,
+                FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`path`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 重命名
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fileRename`(`sessionId`: kotlin.String, `oldPath`: kotlin.String, `newPath`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_file_rename(
+                thisPtr,
+                FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`oldPath`),FfiConverterString.lower(`newPath`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 上传文件（本地路径 → 远程路径）
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fileUpload`(`sessionId`: kotlin.String, `localPath`: kotlin.String, `remotePath`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_file_upload(
+                thisPtr,
+                FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`localPath`),FfiConverterString.lower(`remotePath`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 写入文本文件
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fileWrite`(`sessionId`: kotlin.String, `path`: kotlin.String, `content`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_file_write(
+                thisPtr,
+                FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`path`),FfiConverterString.lower(`content`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 初始化 SSH 会话的 SFTP 子系统
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `initSftp`(`sessionId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_init_sftp(
+                thisPtr,
+                FfiConverterString.lower(`sessionId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 列出所有保存的连接
+     */
+    @Throws(MobileException::class)override fun `listConnections`(): List<MobileSavedConnection> {
+            return FfiConverterSequenceTypeMobileSavedConnection.lift(
+    callWithPointer {
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_list_connections(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * 调整终端大小
      */
     @Throws(MobileException::class)
@@ -1640,6 +2169,21 @@ open class MobileSessionManager: Disposable, AutoCloseable, MobileSessionManager
         MobileException.ErrorHandler,
     )
     }
+
+    
+    /**
+     * 保存连接配置（新建或更新）
+     */
+    @Throws(MobileException::class)override fun `saveConnection`(`conn`: MobileSavedConnection, `password`: kotlin.String?)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_save_connection(
+        it, FfiConverterTypeMobileSavedConnection.lower(`conn`),FfiConverterOptionalString.lower(`password`),_status)
+}
+    }
+    
+    
 
     
     /**
@@ -1777,6 +2321,116 @@ public object FfiConverterTypeMobileConnectionConfig: FfiConverterRustBuffer<Mob
             FfiConverterString.write(value.`username`, buf)
             FfiConverterTypeMobileAuthMethod.write(value.`auth`, buf)
             FfiConverterBoolean.write(value.`useTls`, buf)
+    }
+}
+
+
+
+/**
+ * SFTP/FTP 文件条目
+ */
+data class MobileFileEntry (
+    var `name`: kotlin.String, 
+    var `path`: kotlin.String, 
+    var `isDir`: kotlin.Boolean, 
+    var `size`: kotlin.ULong, 
+    var `permissions`: kotlin.String?, 
+    var `modified`: kotlin.Long?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMobileFileEntry: FfiConverterRustBuffer<MobileFileEntry> {
+    override fun read(buf: ByteBuffer): MobileFileEntry {
+        return MobileFileEntry(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MobileFileEntry) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterBoolean.allocationSize(value.`isDir`) +
+            FfiConverterULong.allocationSize(value.`size`) +
+            FfiConverterOptionalString.allocationSize(value.`permissions`) +
+            FfiConverterOptionalLong.allocationSize(value.`modified`)
+    )
+
+    override fun write(value: MobileFileEntry, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterBoolean.write(value.`isDir`, buf)
+            FfiConverterULong.write(value.`size`, buf)
+            FfiConverterOptionalString.write(value.`permissions`, buf)
+            FfiConverterOptionalLong.write(value.`modified`, buf)
+    }
+}
+
+
+
+/**
+ * 保存的连接配置（Kotlin 侧展示 + CRUD）
+ */
+data class MobileSavedConnection (
+    var `id`: kotlin.String, 
+    var `name`: kotlin.String, 
+    var `protocol`: MobileProtocol, 
+    var `host`: kotlin.String, 
+    var `port`: kotlin.UShort, 
+    var `username`: kotlin.String, 
+    var `groupId`: kotlin.String?, 
+    var `tagColor`: kotlin.UByte?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMobileSavedConnection: FfiConverterRustBuffer<MobileSavedConnection> {
+    override fun read(buf: ByteBuffer): MobileSavedConnection {
+        return MobileSavedConnection(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeMobileProtocol.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalUByte.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MobileSavedConnection) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterTypeMobileProtocol.allocationSize(value.`protocol`) +
+            FfiConverterString.allocationSize(value.`host`) +
+            FfiConverterUShort.allocationSize(value.`port`) +
+            FfiConverterString.allocationSize(value.`username`) +
+            FfiConverterOptionalString.allocationSize(value.`groupId`) +
+            FfiConverterOptionalUByte.allocationSize(value.`tagColor`)
+    )
+
+    override fun write(value: MobileSavedConnection, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterTypeMobileProtocol.write(value.`protocol`, buf)
+            FfiConverterString.write(value.`host`, buf)
+            FfiConverterUShort.write(value.`port`, buf)
+            FfiConverterString.write(value.`username`, buf)
+            FfiConverterOptionalString.write(value.`groupId`, buf)
+            FfiConverterOptionalUByte.write(value.`tagColor`, buf)
     }
 }
 
@@ -2212,6 +2866,70 @@ public object FfiConverterTypeMobileSessionCallback: FfiConverterCallbackInterfa
 /**
  * @suppress
  */
+public object FfiConverterOptionalUByte: FfiConverterRustBuffer<kotlin.UByte?> {
+    override fun read(buf: ByteBuffer): kotlin.UByte? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUByte.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UByte?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUByte.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UByte?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUByte.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
+    override fun read(buf: ByteBuffer): kotlin.Long? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterLong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Long?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterLong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Long?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterLong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
@@ -2234,6 +2952,62 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         } else {
             buf.put(1)
             FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeMobileFileEntry: FfiConverterRustBuffer<List<MobileFileEntry>> {
+    override fun read(buf: ByteBuffer): List<MobileFileEntry> {
+        val len = buf.getInt()
+        return List<MobileFileEntry>(len) {
+            FfiConverterTypeMobileFileEntry.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<MobileFileEntry>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMobileFileEntry.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<MobileFileEntry>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMobileFileEntry.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeMobileSavedConnection: FfiConverterRustBuffer<List<MobileSavedConnection>> {
+    override fun read(buf: ByteBuffer): List<MobileSavedConnection> {
+        val len = buf.getInt()
+        return List<MobileSavedConnection>(len) {
+            FfiConverterTypeMobileSavedConnection.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<MobileSavedConnection>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMobileSavedConnection.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<MobileSavedConnection>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMobileSavedConnection.write(it, buf)
         }
     }
 }

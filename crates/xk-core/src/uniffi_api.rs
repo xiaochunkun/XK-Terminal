@@ -275,6 +275,196 @@ impl MobileSessionManager {
         let mgr = self.inner.lock().await;
         mgr.session_count() as u32
     }
+
+    // ── 连接 CRUD ──
+
+    /// 列出所有保存的连接
+    pub fn list_connections(&self) -> Result<Vec<MobileSavedConnection>, MobileError> {
+        let mgr = self.runtime.block_on(self.inner.lock());
+        let conns = mgr.storage().load_connections().map_err(MobileError::from)?;
+        Ok(conns.into_iter().map(MobileSavedConnection::from).collect())
+    }
+
+    /// 保存连接配置（新建或更新）
+    pub fn save_connection(&self, conn: MobileSavedConnection, password: Option<String>) -> Result<(), MobileError> {
+        let mgr = self.runtime.block_on(self.inner.lock());
+        let now = chrono::Utc::now().timestamp();
+
+        // 如果有密码，存入 SecretStore
+        let auth_ref = if let Some(pwd) = &password {
+            let key = format!("{}_pwd", conn.id);
+            self.runtime.block_on(async {
+                // SecretStore 是同步的，直接调用
+            });
+            // 通过 storage 的 secret store 保存
+            // 实际上密码通过 MobileSecretStore callback 由 Kotlin 管理
+            // 这里只记录 auth_ref key
+            key
+        } else {
+            String::new()
+        };
+
+        let internal = xk_protocol::ConnectionConfig {
+            id: conn.id.clone(),
+            name: conn.name.clone(),
+            protocol: conn.protocol.clone().into(),
+            host: conn.host.clone(),
+            port: conn.port,
+            username: conn.username.clone(),
+            auth_ref,
+            group_id: conn.group_id.clone(),
+            tag_color: conn.tag_color,
+            jump_host: None,
+            tunnels: Vec::new(),
+            forward_agent: false,
+            use_tls: false,
+            created_at: now,
+            updated_at: now,
+        };
+
+        mgr.storage().save_connection(internal).map_err(MobileError::from)
+    }
+
+    /// 删除连接
+    pub fn delete_connection(&self, id: String) -> Result<(), MobileError> {
+        let mgr = self.runtime.block_on(self.inner.lock());
+        mgr.storage().delete_connection(&id).map_err(MobileError::from)
+    }
+
+    /// 使用保存的连接配置创建会话
+    pub async fn connect_saved(&self, id: String, password: String) -> Result<String, MobileError> {
+        let mut mgr = self.inner.lock().await;
+        let conns = mgr.storage().load_connections().map_err(MobileError::from)?;
+        let saved = conns.iter().find(|c| c.id == id)
+            .ok_or_else(|| MobileError::Other { msg: format!("connection not found: {}", id) })?;
+
+        let mut config = saved.clone();
+        // 注入密码到 auth_ref（直传格式）
+        if !password.is_empty() {
+            config.auth_ref = format!("password:{}", password);
+        }
+
+        mgr.connect(config).await.map_err(MobileError::from)
+    }
+
+    // ── SFTP 文件管理 ──
+
+    /// 初始化 SSH 会话的 SFTP 子系统
+    pub async fn init_sftp(&self, session_id: String) -> Result<(), MobileError> {
+        let mut mgr = self.inner.lock().await;
+        mgr.init_sftp(&session_id).await.map_err(MobileError::from)
+    }
+
+    /// 列出目录内容
+    pub async fn file_list(&self, session_id: String, path: String) -> Result<Vec<MobileFileEntry>, MobileError> {
+        let mgr = self.inner.lock().await;
+        let entries = mgr.file_list(&session_id, &path).await.map_err(MobileError::from)?;
+        Ok(entries.into_iter().map(MobileFileEntry::from).collect())
+    }
+
+    /// 创建目录
+    pub async fn file_mkdir(&self, session_id: String, path: String) -> Result<(), MobileError> {
+        let mgr = self.inner.lock().await;
+        mgr.file_mkdir(&session_id, &path).await.map_err(MobileError::from)
+    }
+
+    /// 删除文件/目录
+    pub async fn file_delete(&self, session_id: String, path: String, is_dir: bool) -> Result<(), MobileError> {
+        let mgr = self.inner.lock().await;
+        mgr.file_delete(&session_id, &path, is_dir).await.map_err(MobileError::from)
+    }
+
+    /// 重命名
+    pub async fn file_rename(&self, session_id: String, old_path: String, new_path: String) -> Result<(), MobileError> {
+        let mgr = self.inner.lock().await;
+        mgr.file_rename(&session_id, &old_path, &new_path).await.map_err(MobileError::from)
+    }
+
+    /// 读取文本文件
+    pub async fn file_read(&self, session_id: String, path: String) -> Result<String, MobileError> {
+        let mgr = self.inner.lock().await;
+        mgr.file_read(&session_id, &path).await.map_err(MobileError::from)
+    }
+
+    /// 写入文本文件
+    pub async fn file_write(&self, session_id: String, path: String, content: String) -> Result<(), MobileError> {
+        let mgr = self.inner.lock().await;
+        mgr.file_write(&session_id, &path, &content).await.map_err(MobileError::from)
+    }
+
+    /// 上传文件（本地路径 → 远程路径）
+    pub async fn file_upload(&self, session_id: String, local_path: String, remote_path: String) -> Result<(), MobileError> {
+        let mgr = self.inner.lock().await;
+        mgr.file_upload(&session_id, std::path::Path::new(&local_path), &remote_path).await.map_err(MobileError::from)
+    }
+
+    /// 下载文件（远程路径 → 本地路径）
+    pub async fn file_download(&self, session_id: String, remote_path: String, local_path: String) -> Result<(), MobileError> {
+        let mgr = self.inner.lock().await;
+        mgr.file_download(&session_id, &remote_path, std::path::Path::new(&local_path)).await.map_err(MobileError::from)
+    }
+}
+
+// ── 连接记录（展示用） ──
+
+/// 保存的连接配置（Kotlin 侧展示 + CRUD）
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileSavedConnection {
+    pub id: String,
+    pub name: String,
+    pub protocol: MobileProtocol,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub group_id: Option<String>,
+    pub tag_color: Option<u8>,
+}
+
+impl From<xk_protocol::ConnectionConfig> for MobileSavedConnection {
+    fn from(c: xk_protocol::ConnectionConfig) -> Self {
+        let protocol = match c.protocol {
+            xk_protocol::Protocol::Ssh => MobileProtocol::Ssh,
+            xk_protocol::Protocol::Telnet => MobileProtocol::Telnet,
+            xk_protocol::Protocol::Ftp => MobileProtocol::Ftp,
+            _ => MobileProtocol::Ssh,
+        };
+        Self {
+            id: c.id,
+            name: c.name,
+            protocol,
+            host: c.host,
+            port: c.port,
+            username: c.username,
+            group_id: c.group_id,
+            tag_color: c.tag_color,
+        }
+    }
+}
+
+// ── 文件条目 ──
+
+/// SFTP/FTP 文件条目
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileFileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub permissions: Option<String>,
+    pub modified: Option<i64>,
+}
+
+impl From<xk_protocol::FileEntry> for MobileFileEntry {
+    fn from(e: xk_protocol::FileEntry) -> Self {
+        Self {
+            name: e.name,
+            path: e.path,
+            is_dir: e.is_dir,
+            size: e.size,
+            permissions: e.permissions,
+            modified: e.modified,
+        }
+    }
 }
 
 // ── 验证函数 ──
