@@ -27,6 +27,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import top.mcplugin.terminal.R
+import top.mcplugin.terminal.ui.screens.SettingsScreen
 
 sealed class Screen(val route: String, val labelRes: Int, val icon: ImageVector) {
     data object Connections : Screen("connections", R.string.tab_connections, Icons.Default.Cable)
@@ -71,7 +72,7 @@ fun AppNavigation() {
             composable(Screen.Connections.route) { PlaceholderScreen("连接管理") }
             composable(Screen.Terminal.route) { PlaceholderScreen("终端") }
             composable(Screen.Ai.route) { PlaceholderScreen("AI 助手") }
-            composable(Screen.Settings.route) { PlaceholderScreen("设置") }
+            composable(Screen.Settings.route) { SettingsScreen() }
         }
     }
 }
