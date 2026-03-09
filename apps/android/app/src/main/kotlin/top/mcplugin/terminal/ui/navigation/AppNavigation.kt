@@ -27,7 +27,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import top.mcplugin.terminal.R
+import top.mcplugin.terminal.ui.screens.ConnectionsScreen
 import top.mcplugin.terminal.ui.screens.SettingsScreen
+import top.mcplugin.terminal.ui.screens.TerminalScreen
+import top.mcplugin.terminal.data.TerminalViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 sealed class Screen(val route: String, val labelRes: Int, val icon: ImageVector) {
     data object Connections : Screen("connections", R.string.tab_connections, Icons.Default.Cable)
@@ -43,6 +47,9 @@ fun AppNavigation() {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+
+    // 共享 TerminalViewModel（跨 tab 共享会话状态）
+    val terminalViewModel: TerminalViewModel = viewModel()
 
     Scaffold(
         bottomBar = {
@@ -69,8 +76,18 @@ fun AppNavigation() {
             startDestination = Screen.Connections.route,
             modifier = Modifier.padding(innerPadding),
         ) {
-            composable(Screen.Connections.route) { PlaceholderScreen("连接管理") }
-            composable(Screen.Terminal.route) { PlaceholderScreen("终端") }
+            composable(Screen.Connections.route) {
+                ConnectionsScreen(
+                    viewModel = terminalViewModel,
+                    onConnected = {
+                        navController.navigate(Screen.Terminal.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+            composable(Screen.Terminal.route) { TerminalScreen(viewModel = terminalViewModel) }
             composable(Screen.Ai.route) { PlaceholderScreen("AI 助手") }
             composable(Screen.Settings.route) { SettingsScreen() }
         }
