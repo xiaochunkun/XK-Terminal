@@ -3,13 +3,19 @@ name = "xk-core"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[features]
+default = []
+uniffi = ["dep:uniffi"]
+
 [dependencies]
 xk-protocol = { path = "../xk-protocol" }
+uniffi = { workspace = true, optional = true }
 xk-ssh = { path = "../xk-ssh" }
 xk-telnet = { path = "../xk-telnet" }
-xk-local = { path = "../xk-local" }
 xk-ftp = { path = "../xk-ftp" }
-xk-launcher = { path = "../xk-launcher" }
 xk-ai = { path = "../xk-ai" }
 xk-storage = { path = "../xk-storage" }
 xk-monitor = { path = "../xk-monitor" }
@@ -20,3 +26,8 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 uuid = { version = "1", features = ["v4"] }
 chrono = { workspace = true }
+
+# 桌面端专用（portable-pty 不支持 Android，launcher 启动桌面程序）
+[target.'cfg(not(target_os = "android"))'.dependencies]
+xk-local = { path = "../xk-local" }
+xk-launcher = { path = "../xk-launcher" }

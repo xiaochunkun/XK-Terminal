@@ -65,7 +65,7 @@ pub async fn set_secret(
     key: String,
     value: String,
 ) -> Result<(), String> {
-    secrets.set(&key, &value).map_err(|e| e.to_string())
+    secrets.set(key, value).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -73,7 +73,7 @@ pub async fn get_secret(
     secrets: State<'_, Arc<dyn SecretStore>>,
     key: String,
 ) -> Result<Option<String>, String> {
-    secrets.get(&key).map_err(|e| e.to_string())
+    secrets.get(key).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -81,7 +81,7 @@ pub async fn delete_secret(
     secrets: State<'_, Arc<dyn SecretStore>>,
     key: String,
 ) -> Result<(), String> {
-    secrets.delete(&key).map_err(|e| e.to_string())
+    secrets.delete(key).map_err(|e| e.to_string())
 }
 
 // ── 设置 CRUD ──

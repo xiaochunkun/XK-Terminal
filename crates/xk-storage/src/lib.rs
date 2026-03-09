@@ -50,6 +50,8 @@ mod tests {
             group_id: None,
             tag_color: Some(1),
             jump_host: None,
+            forward_agent: false,
+            use_tls: false,
             tunnels: vec![],
             created_at: 1000,
             updated_at: 1000,
@@ -84,6 +86,8 @@ mod tests {
             group_id: None,
             tag_color: None,
             jump_host: None,
+            forward_agent: false,
+            use_tls: false,
             tunnels: vec![],
             created_at: 0,
             updated_at: 0,
@@ -110,6 +114,8 @@ mod tests {
             group_id: None,
             tag_color: None,
             jump_host: None,
+            forward_agent: false,
+            use_tls: false,
             tunnels: vec![],
             created_at: 0,
             updated_at: 0,
@@ -127,6 +133,8 @@ mod tests {
             group_id: None,
             tag_color: None,
             jump_host: None,
+            forward_agent: false,
+            use_tls: false,
             tunnels: vec![],
             created_at: 0,
             updated_at: 100,
@@ -167,25 +175,25 @@ mod tests {
         );
 
         // 初始为空
-        assert_eq!(store.get("key1").unwrap(), None);
+        assert_eq!(store.get("key1".into()).unwrap(), None);
 
         // set + get
-        store.set("key1", "password123").unwrap();
+        store.set("key1".into(), "password123".into()).unwrap();
         assert_eq!(
-            store.get("key1").unwrap(),
+            store.get("key1".into()).unwrap(),
             Some("password123".into()),
         );
 
         // 覆盖
-        store.set("key1", "newpass").unwrap();
+        store.set("key1".into(), "newpass".into()).unwrap();
         assert_eq!(
-            store.get("key1").unwrap(),
+            store.get("key1".into()).unwrap(),
             Some("newpass".into()),
         );
 
         // delete
-        store.delete("key1").unwrap();
-        assert_eq!(store.get("key1").unwrap(), None);
+        store.delete("key1".into()).unwrap();
+        assert_eq!(store.get("key1".into()).unwrap(), None);
     }
 
     #[test]
@@ -218,41 +226,41 @@ mod tests {
             let key = "xk_test_secret_crud";
 
             // 清理可能残留的测试数据
-            let _ = store.delete(key);
+            let _ = store.delete(key.into());
 
             // 初始为空
-            assert_eq!(store.get(key).unwrap(), None);
+            assert_eq!(store.get(key.into()).unwrap(), None);
 
             // set + get
-            store.set(key, "test_password_123").unwrap();
+            store.set(key.into(), "test_password_123".into()).unwrap();
             assert_eq!(
-                store.get(key).unwrap(),
+                store.get(key.into()).unwrap(),
                 Some("test_password_123".into()),
             );
 
             // 覆盖
-            store.set(key, "updated_pw").unwrap();
+            store.set(key.into(), "updated_pw".into()).unwrap();
             assert_eq!(
-                store.get(key).unwrap(),
+                store.get(key.into()).unwrap(),
                 Some("updated_pw".into()),
             );
 
             // delete + 确认消失
-            store.delete(key).unwrap();
-            assert_eq!(store.get(key).unwrap(), None);
+            store.delete(key.into()).unwrap();
+            assert_eq!(store.get(key.into()).unwrap(), None);
         }
 
         #[test]
         fn win_secret_delete_nonexistent() {
             let store = make_win_store();
             // 删除不存在的 key 不应报错
-            assert!(store.delete("xk_test_nonexistent_key_xyz").is_ok());
+            assert!(store.delete("xk_test_nonexistent_key_xyz".into()).is_ok());
         }
 
         #[test]
         fn win_secret_get_nonexistent() {
             let store = make_win_store();
-            assert_eq!(store.get("xk_test_nonexistent_key_xyz").unwrap(), None);
+            assert_eq!(store.get("xk_test_nonexistent_key_xyz".into()).unwrap(), None);
         }
     }
 }

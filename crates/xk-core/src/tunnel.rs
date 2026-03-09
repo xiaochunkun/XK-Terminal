@@ -460,7 +460,7 @@ fn resolve_standalone_auth(
     {
         return Ok(());
     }
-    match secrets.get(auth_ref)? {
+    match secrets.get(auth_ref.to_string())? {
         Some(secret_value) => {
             config.auth_ref = format!("password:{}", secret_value);
             Ok(())

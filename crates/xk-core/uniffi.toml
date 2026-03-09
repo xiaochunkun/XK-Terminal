@@ -1,0 +1,3 @@
+[bindings.kotlin]
+package_name = "top.mcplugin.terminal.uniffi"
+cdylib_name = "xk_core"

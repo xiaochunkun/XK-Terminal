@@ -11,6 +11,7 @@ members = [
   "crates/xk-storage",
   "crates/xk-monitor",
   "crates/xk-core",
+  "crates/uniffi-bindgen",
   "apps/tauri/src-tauri",
 ]
 
@@ -28,3 +29,4 @@ suppaftp = { version = "6", features = ["async-rustls"] }
 chrono = { version = "0.4", features = ["serde"] }
 futures-lite = "2"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+uniffi = "0.28"

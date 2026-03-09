@@ -10,9 +10,9 @@ use xk_protocol::XkError;
 
 /// 密钥存储 trait
 pub trait SecretStore: Send + Sync {
-    fn get(&self, key: &str) -> Result<Option<String>, XkError>;
-    fn set(&self, key: &str, value: &str) -> Result<(), XkError>;
-    fn delete(&self, key: &str) -> Result<(), XkError>;
+    fn get(&self, key: String) -> Result<Option<String>, XkError>;
+    fn set(&self, key: String, value: String) -> Result<(), XkError>;
+    fn delete(&self, key: String) -> Result<(), XkError>;
 }
 
 /// M1 明文占位实现（密码存 JSON 文件）
@@ -50,20 +50,20 @@ impl PlainTextSecretStore {
 }
 
 impl SecretStore for PlainTextSecretStore {
-    fn get(&self, key: &str) -> Result<Option<String>, XkError> {
+    fn get(&self, key: String) -> Result<Option<String>, XkError> {
         let map = self.load_map()?;
-        Ok(map.get(key).cloned())
+        Ok(map.get(&key).cloned())
     }
 
-    fn set(&self, key: &str, value: &str) -> Result<(), XkError> {
+    fn set(&self, key: String, value: String) -> Result<(), XkError> {
         let mut map = self.load_map()?;
-        map.insert(key.to_string(), value.to_string());
+        map.insert(key, value);
         self.save_map(&map)
     }
 
-    fn delete(&self, key: &str) -> Result<(), XkError> {
+    fn delete(&self, key: String) -> Result<(), XkError> {
         let mut map = self.load_map()?;
-        map.remove(key);
+        map.remove(&key);
         self.save_map(&map)
     }
 }
@@ -86,8 +86,8 @@ impl WindowsSecretStore {
 
 #[cfg(windows)]
 impl SecretStore for WindowsSecretStore {
-    fn get(&self, key: &str) -> Result<Option<String>, XkError> {
-        let entry = keyring::Entry::new(&self.service, key)
+    fn get(&self, key: String) -> Result<Option<String>, XkError> {
+        let entry = keyring::Entry::new(&self.service, &key)
             .map_err(|e| XkError::SecretStoreError {
                 reason: format!("create entry: {e}"),
             })?;
@@ -100,18 +100,18 @@ impl SecretStore for WindowsSecretStore {
         }
     }
 
-    fn set(&self, key: &str, value: &str) -> Result<(), XkError> {
-        let entry = keyring::Entry::new(&self.service, key)
+    fn set(&self, key: String, value: String) -> Result<(), XkError> {
+        let entry = keyring::Entry::new(&self.service, &key)
             .map_err(|e| XkError::SecretStoreError {
                 reason: format!("create entry: {e}"),
             })?;
-        entry.set_password(value).map_err(|e| XkError::SecretStoreError {
+        entry.set_password(&value).map_err(|e| XkError::SecretStoreError {
             reason: format!("set: {e}"),
         })
     }
 
-    fn delete(&self, key: &str) -> Result<(), XkError> {
-        let entry = keyring::Entry::new(&self.service, key)
+    fn delete(&self, key: String) -> Result<(), XkError> {
+        let entry = keyring::Entry::new(&self.service, &key)
             .map_err(|e| XkError::SecretStoreError {
                 reason: format!("create entry: {e}"),
             })?;

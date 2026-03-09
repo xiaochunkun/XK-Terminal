@@ -12,7 +12,6 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 dirs = "5"
 chrono = { workspace = true }
-
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
 

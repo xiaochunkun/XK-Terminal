@@ -1,0 +1,14 @@
+# Android NDK 交叉编译配置
+# NDK 29.0.14206865 @ C:\Users\12408\AppData\Local\Android\Sdk\ndk\29.0.14206865
+
+[target.aarch64-linux-android]
+linker = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\aarch64-linux-android26-clang.cmd"
+
+[target.x86_64-linux-android]
+linker = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\x86_64-linux-android26-clang.cmd"
+
+[env]
+CC_aarch64_linux_android = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\aarch64-linux-android26-clang.cmd"
+AR_aarch64_linux_android = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\llvm-ar.exe"
+CC_x86_64_linux_android = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\x86_64-linux-android26-clang.cmd"
+AR_x86_64_linux_android = "C:\\Users\\12408\\AppData\\Local\\Android\\Sdk\\ndk\\29.0.14206865\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\llvm-ar.exe"

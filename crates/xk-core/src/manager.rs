@@ -18,6 +18,7 @@ use xk_protocol::{
 use xk_storage::{SecretStore, StorageService};
 
 use xk_ftp::FtpSession;
+#[cfg(not(target_os = "android"))]
 use xk_local::LocalSession;
 use xk_protocol::TerminalSession;
 use xk_ssh::{HostKeyPendingMap, SftpFileManager, SshClientRef, SshSession, new_host_key_pending_map};
@@ -92,6 +93,7 @@ impl SessionManager {
         );
 
         match config.protocol {
+            #[cfg(not(target_os = "android"))]
             Protocol::Local => {
                 let cmd_tx = LocalSession::connect(&config, self.event_tx.clone()).await?;
                 self.sessions.insert(
@@ -483,7 +485,7 @@ impl SessionManager {
         }
 
         // FTP 只支持密码认证
-        match self.secrets.get(auth_ref)? {
+        match self.secrets.get(auth_ref.to_string())? {
             Some(secret_value) => {
                 info!(auth_ref = %auth_ref, "resolved FTP auth from secret store");
                 config.auth_ref = format!("password:{}", secret_value);
@@ -521,7 +523,7 @@ impl SessionManager {
         let is_key_auth = auth_ref.ends_with("_key");
 
         // auth_ref 是 SecretStore key，查询实际凭据
-        match self.secrets.get(auth_ref)? {
+        match self.secrets.get(auth_ref.to_string())? {
             Some(secret_value) => {
                 info!(auth_ref = %auth_ref, "resolved SSH auth from secret store");
                 if is_key_auth {
@@ -578,7 +580,7 @@ impl SessionManager {
 
         let is_key_auth = auth_ref.ends_with("_key");
 
-        match self.secrets.get(auth_ref)? {
+        match self.secrets.get(auth_ref.to_string())? {
             Some(secret_value) => {
                 info!(auth_ref = %auth_ref, "resolved jump host auth from secret store");
                 if is_key_auth {
@@ -621,7 +623,7 @@ impl SessionManager {
             return Ok(());
         }
 
-        match self.secrets.get(auth_ref)? {
+        match self.secrets.get(auth_ref.to_string())? {
             Some(secret_value) => {
                 info!(auth_ref = %auth_ref, "resolved Telnet auth from secret store");
                 config.auth_ref = format!("password:{}", secret_value);

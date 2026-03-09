@@ -2,14 +2,22 @@
 //!
 //! 统一 re-export 所有子 crate，上层（Tauri/Android/HarmonyOS）只需依赖此 crate。
 
+#[cfg(feature = "uniffi")]
+uniffi::setup_scaffolding!();
+
+#[cfg(feature = "uniffi")]
+pub mod uniffi_api;
+
 pub mod manager;
 pub mod tunnel;
 
 pub use xk_protocol;
 pub use xk_ssh;
 pub use xk_telnet;
+#[cfg(not(target_os = "android"))]
 pub use xk_local;
 pub use xk_ftp;
+#[cfg(not(target_os = "android"))]
 pub use xk_launcher;
 pub use xk_ai;
 pub use xk_storage;
