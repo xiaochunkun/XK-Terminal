@@ -831,6 +831,10 @@ internal open class UniffiVTableCallbackInterfaceMobileSessionCallback(
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -858,6 +862,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_xk_core_fn_constructor_mobilesessionmanager_new(`configDir`: RustBuffer.ByValue,`secretStore`: Long,`callback`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Pointer
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_ai_chat(`ptr`: Pointer,`config`: RustBuffer.ByValue,`messages`: RustBuffer.ByValue,
+    ): Long
     fun uniffi_xk_core_fn_method_mobilesessionmanager_connect(`ptr`: Pointer,`config`: RustBuffer.ByValue,
     ): Long
     fun uniffi_xk_core_fn_method_mobilesessionmanager_connect_saved(`ptr`: Pointer,`id`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,
@@ -865,6 +871,8 @@ internal interface UniffiLib : Library {
     fun uniffi_xk_core_fn_method_mobilesessionmanager_delete_connection(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_xk_core_fn_method_mobilesessionmanager_disconnect(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,
+    ): Long
+    fun uniffi_xk_core_fn_method_mobilesessionmanager_exec(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`command`: RustBuffer.ByValue,
     ): Long
     fun uniffi_xk_core_fn_method_mobilesessionmanager_file_delete(`ptr`: Pointer,`sessionId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`isDir`: Byte,
     ): Long
@@ -1014,6 +1022,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_xk_core_checksum_func_xk_core_version(
     ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_ai_chat(
+    ): Short
     fun uniffi_xk_core_checksum_method_mobilesessionmanager_connect(
     ): Short
     fun uniffi_xk_core_checksum_method_mobilesessionmanager_connect_saved(
@@ -1021,6 +1031,8 @@ internal interface UniffiLib : Library {
     fun uniffi_xk_core_checksum_method_mobilesessionmanager_delete_connection(
     ): Short
     fun uniffi_xk_core_checksum_method_mobilesessionmanager_disconnect(
+    ): Short
+    fun uniffi_xk_core_checksum_method_mobilesessionmanager_exec(
     ): Short
     fun uniffi_xk_core_checksum_method_mobilesessionmanager_file_delete(
     ): Short
@@ -1084,6 +1096,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_xk_core_checksum_func_xk_core_version() != 22417.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_ai_chat() != 21606.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_connect() != 4470.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1094,6 +1109,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_disconnect() != 14024.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_exec() != 30137.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_xk_core_checksum_method_mobilesessionmanager_file_delete() != 296.toShort()) {
@@ -1364,6 +1382,29 @@ public object FfiConverterLong: FfiConverter<Long, Long> {
 /**
  * @suppress
  */
+public object FfiConverterFloat: FfiConverter<Float, Float> {
+    override fun lift(value: Float): Float {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Float {
+        return buf.getFloat()
+    }
+
+    override fun lower(value: Float): Float {
+        return value
+    }
+
+    override fun allocationSize(value: Float) = 4UL
+
+    override fun write(value: Float, buf: ByteBuffer) {
+        buf.putFloat(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
     override fun lift(value: Byte): Boolean {
         return value.toInt() != 0
@@ -1628,6 +1669,11 @@ private class JavaLangRefCleanable(
 public interface MobileSessionManagerInterface {
     
     /**
+     * AI 聊天（简化版：不含 Tool Use）
+     */
+    suspend fun `aiChat`(`config`: MobileAiConfig, `messages`: List<MobileChatMessage>): MobileAiResponse
+    
+    /**
      * 创建新连接，返回 session_id
      */
     suspend fun `connect`(`config`: MobileConnectionConfig): kotlin.String
@@ -1646,6 +1692,11 @@ public interface MobileSessionManagerInterface {
      * 断开会话
      */
     suspend fun `disconnect`(`sessionId`: kotlin.String)
+    
+    /**
+     * 在 SSH 会话上执行命令（AI Tool Use 用）
+     */
+    suspend fun `exec`(`sessionId`: kotlin.String, `command`: kotlin.String): kotlin.String
     
     /**
      * 删除文件/目录
@@ -1820,6 +1871,30 @@ open class MobileSessionManager: Disposable, AutoCloseable, MobileSessionManager
 
     
     /**
+     * AI 聊天（简化版：不含 Tool Use）
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `aiChat`(`config`: MobileAiConfig, `messages`: List<MobileChatMessage>) : MobileAiResponse {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_ai_chat(
+                thisPtr,
+                FfiConverterTypeMobileAiConfig.lower(`config`),FfiConverterSequenceTypeMobileChatMessage.lower(`messages`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeMobileAiResponse.lift(it) },
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * 创建新连接，返回 session_id
      */
     @Throws(MobileException::class)
@@ -1901,6 +1976,30 @@ open class MobileSessionManager: Disposable, AutoCloseable, MobileSessionManager
         // lift function
         { Unit },
         
+        // Error FFI converter
+        MobileException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 在 SSH 会话上执行命令（AI Tool Use 用）
+     */
+    @Throws(MobileException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `exec`(`sessionId`: kotlin.String, `command`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithPointer { thisPtr ->
+            UniffiLib.INSTANCE.uniffi_xk_core_fn_method_mobilesessionmanager_exec(
+                thisPtr,
+                FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`command`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.INSTANCE.ffi_xk_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
         // Error FFI converter
         MobileException.ErrorHandler,
     )
@@ -2266,6 +2365,123 @@ public object FfiConverterTypeMobileSessionManager: FfiConverter<MobileSessionMa
         // The Rust code always expects pointers written as 8 bytes,
         // and will fail to compile if they don't fit.
         buf.putLong(Pointer.nativeValue(lower(value)))
+    }
+}
+
+
+
+/**
+ * AI 配置
+ */
+data class MobileAiConfig (
+    var `endpoint`: kotlin.String, 
+    var `model`: kotlin.String, 
+    var `apiKey`: kotlin.String, 
+    var `maxTokens`: kotlin.UInt, 
+    var `temperature`: kotlin.Float
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMobileAiConfig: FfiConverterRustBuffer<MobileAiConfig> {
+    override fun read(buf: ByteBuffer): MobileAiConfig {
+        return MobileAiConfig(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterFloat.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MobileAiConfig) = (
+            FfiConverterString.allocationSize(value.`endpoint`) +
+            FfiConverterString.allocationSize(value.`model`) +
+            FfiConverterString.allocationSize(value.`apiKey`) +
+            FfiConverterUInt.allocationSize(value.`maxTokens`) +
+            FfiConverterFloat.allocationSize(value.`temperature`)
+    )
+
+    override fun write(value: MobileAiConfig, buf: ByteBuffer) {
+            FfiConverterString.write(value.`endpoint`, buf)
+            FfiConverterString.write(value.`model`, buf)
+            FfiConverterString.write(value.`apiKey`, buf)
+            FfiConverterUInt.write(value.`maxTokens`, buf)
+            FfiConverterFloat.write(value.`temperature`, buf)
+    }
+}
+
+
+
+/**
+ * AI 响应
+ */
+data class MobileAiResponse (
+    var `content`: kotlin.String, 
+    var `toolCallsJson`: kotlin.String?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMobileAiResponse: FfiConverterRustBuffer<MobileAiResponse> {
+    override fun read(buf: ByteBuffer): MobileAiResponse {
+        return MobileAiResponse(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MobileAiResponse) = (
+            FfiConverterString.allocationSize(value.`content`) +
+            FfiConverterOptionalString.allocationSize(value.`toolCallsJson`)
+    )
+
+    override fun write(value: MobileAiResponse, buf: ByteBuffer) {
+            FfiConverterString.write(value.`content`, buf)
+            FfiConverterOptionalString.write(value.`toolCallsJson`, buf)
+    }
+}
+
+
+
+/**
+ * AI 聊天消息
+ */
+data class MobileChatMessage (
+    var `role`: kotlin.String, 
+    var `content`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMobileChatMessage: FfiConverterRustBuffer<MobileChatMessage> {
+    override fun read(buf: ByteBuffer): MobileChatMessage {
+        return MobileChatMessage(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MobileChatMessage) = (
+            FfiConverterString.allocationSize(value.`role`) +
+            FfiConverterString.allocationSize(value.`content`)
+    )
+
+    override fun write(value: MobileChatMessage, buf: ByteBuffer) {
+            FfiConverterString.write(value.`role`, buf)
+            FfiConverterString.write(value.`content`, buf)
     }
 }
 
@@ -2952,6 +3168,34 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         } else {
             buf.put(1)
             FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeMobileChatMessage: FfiConverterRustBuffer<List<MobileChatMessage>> {
+    override fun read(buf: ByteBuffer): List<MobileChatMessage> {
+        val len = buf.getInt()
+        return List<MobileChatMessage>(len) {
+            FfiConverterTypeMobileChatMessage.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<MobileChatMessage>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMobileChatMessage.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<MobileChatMessage>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMobileChatMessage.write(it, buf)
         }
     }
 }

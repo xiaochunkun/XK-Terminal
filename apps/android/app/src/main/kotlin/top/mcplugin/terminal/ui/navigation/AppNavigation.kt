@@ -30,6 +30,8 @@ import androidx.navigation.compose.rememberNavController
 import top.mcplugin.terminal.R
 import top.mcplugin.terminal.data.ConnectionViewModel
 import top.mcplugin.terminal.data.TerminalViewModel
+import top.mcplugin.terminal.data.AiViewModel
+import top.mcplugin.terminal.ui.screens.AiScreen
 import top.mcplugin.terminal.ui.screens.ConnectionFormScreen
 import top.mcplugin.terminal.ui.screens.ConnectionListScreen
 import top.mcplugin.terminal.ui.screens.SettingsScreen
@@ -104,7 +106,7 @@ fun AppNavigation() {
                 )
             }
             composable(Screen.Terminal.route) { TerminalScreen(viewModel = terminalViewModel) }
-            composable(Screen.Ai.route) { PlaceholderScreen("AI 助手") }
+            composable(Screen.Ai.route) { AiScreen() }
             composable(Screen.Settings.route) { SettingsScreen() }
         }
     }

@@ -467,6 +467,87 @@ impl From<xk_protocol::FileEntry> for MobileFileEntry {
     }
 }
 
+// ── AI 聊天 ──
+
+/// AI 聊天消息
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileChatMessage {
+    pub role: String,     // "system" | "user" | "assistant" | "tool"
+    pub content: String,
+}
+
+/// AI 配置
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileAiConfig {
+    pub endpoint: String,
+    pub model: String,
+    pub api_key: String,
+    pub max_tokens: u32,
+    pub temperature: f32,
+}
+
+/// AI 响应
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileAiResponse {
+    pub content: String,
+    pub tool_calls_json: Option<String>,  // JSON 序列化的 tool_calls
+}
+
+// AI 方法添加到 MobileSessionManager
+#[uniffi::export]
+impl MobileSessionManager {
+    /// AI 聊天（简化版：不含 Tool Use）
+    pub async fn ai_chat(
+        &self,
+        config: MobileAiConfig,
+        messages: Vec<MobileChatMessage>,
+    ) -> Result<MobileAiResponse, MobileError> {
+        let mgr = self.inner.lock().await;
+
+        let ai_config = xk_protocol::AiConfig {
+            endpoint: config.endpoint,
+            model: config.model,
+            api_key_ref: String::new(),
+            max_tokens: config.max_tokens,
+            temperature: config.temperature,
+        };
+
+        let msgs: Vec<xk_protocol::ChatMessage> = messages.iter().map(|m| {
+            let role = match m.role.as_str() {
+                "system" => xk_protocol::Role::System,
+                "assistant" => xk_protocol::Role::Assistant,
+                "tool" => xk_protocol::Role::Tool,
+                _ => xk_protocol::Role::User,
+            };
+            xk_protocol::ChatMessage {
+                role,
+                content: Some(m.content.clone()),
+                tool_calls: None,
+                tool_call_id: None,
+            }
+        }).collect();
+
+        let resp = mgr.ai_chat(&ai_config, &config.api_key, msgs, None)
+            .await.map_err(MobileError::from)?;
+
+        let tool_calls_json = resp.tool_calls.as_ref().map(|tc| {
+            serde_json::to_string(tc).unwrap_or_default()
+        });
+
+        Ok(MobileAiResponse {
+            content: resp.content.unwrap_or_default(),
+            tool_calls_json,
+        })
+    }
+
+    /// 在 SSH 会话上执行命令（AI Tool Use 用）
+    pub async fn exec(&self, session_id: String, command: String) -> Result<String, MobileError> {
+        let mgr = self.inner.lock().await;
+        let result = mgr.exec(&session_id, &command).await.map_err(MobileError::from)?;
+        Ok(format!("{}\n{}", result.stdout, result.stderr).trim().to_string())
+    }
+}
+
 // ── 验证函数 ──
 
 /// 最小验证：返回 Rust 核心版本字符串
