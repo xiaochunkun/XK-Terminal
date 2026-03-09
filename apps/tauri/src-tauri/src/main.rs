@@ -78,6 +78,8 @@ fn main() {
             commands::tunnel::tunnel_list,
             commands::storage::get_settings,
             commands::storage::save_settings,
+            commands::storage::export_connections,
+            commands::storage::import_connections,
             commands::storage::get_tunnels,
             commands::storage::save_tunnels,
             commands::monitor::monitor_collect,

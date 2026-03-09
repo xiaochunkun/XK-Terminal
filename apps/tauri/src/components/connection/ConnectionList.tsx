@@ -1,7 +1,9 @@
 import { useState, useMemo, useCallback } from 'react';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useSessionStore } from '../../stores/sessionStore';
-import type { ConnectionConfig } from '../../lib/tauri';
+import { useToastStore } from '../../stores/toastStore';
+import { api, type ConnectionConfig } from '../../lib/tauri';
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
   IconChevronDown,
   IconConnSSH,
@@ -10,6 +12,8 @@ import {
   IconEdit,
   IconTrash,
   IconPlay,
+  IconDownload,
+  IconUpload,
   type IconProps,
 } from '../../lib/icons';
 
@@ -104,22 +108,70 @@ export default function ConnectionList({
   );
 
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
+  const showToast = useToastStore((s) => s.show);
+  const loadAll = useConnectionStore((s) => s.loadAll);
+
+  const handleExport = useCallback(async () => {
+    try {
+      const filePath = await saveDialog({
+        defaultPath: 'xk-terminal-connections.json',
+        title: '导出连接配置',
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (!filePath) return;
+      await api.exportConnections(filePath);
+      showToast({ type: 'success', message: '连接配置已导出' });
+    } catch (err) {
+      showToast({ type: 'error', message: `导出失败: ${err}` });
+    }
+  }, [showToast]);
+
+  const handleImport = useCallback(async () => {
+    try {
+      const filePath = await openDialog({
+        title: '导入连接配置',
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (!filePath) return;
+      const count = await api.importConnections(filePath as string);
+      showToast({ type: 'success', message: `已导入 ${count} 个连接` });
+      await loadAll();
+    } catch (err) {
+      showToast({ type: 'error', message: `导入失败: ${err}` });
+    }
+  }, [showToast, loadAll]);
 
   return (
     <div className="flex flex-col gap-2" onClick={closeContextMenu}>
-      {/* Search */}
-      <div className="relative">
-        <IconSearch
-          size={13}
-          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text3"
-        />
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="搜索连接..."
-          className="form-input pl-8 py-1 text-xs"
-        />
+      {/* Search + Import/Export */}
+      <div className="flex gap-1.5 items-center">
+        <div className="relative flex-1">
+          <IconSearch
+            size={13}
+            className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text3"
+          />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索连接..."
+            className="form-input pl-8 py-1 text-xs"
+          />
+        </div>
+        <button
+          onClick={handleImport}
+          title="导入连接"
+          className="p-1.5 rounded-md text-text3 hover:text-text2 hover:bg-bg-hover transition-colors"
+        >
+          <IconDownload size={14} />
+        </button>
+        <button
+          onClick={handleExport}
+          title="导出连接"
+          className="p-1.5 rounded-md text-text3 hover:text-text2 hover:bg-bg-hover transition-colors"
+        >
+          <IconUpload size={14} />
+        </button>
       </div>
 
       {/* Connection groups */}

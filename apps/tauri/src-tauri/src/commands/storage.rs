@@ -1,11 +1,20 @@
-//! Tauri command 处理器：存储层 CRUD（连接/分组/密钥）
+//! Tauri command 处理器：存储层 CRUD（连接/分组/密钥/导入导出）
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use xk_protocol::{AppSettings, ConnectionConfig, Group, PortForwardRule};
 use xk_storage::{SecretStore, StorageService};
+
+/// 导出数据结构
+#[derive(Serialize, Deserialize)]
+struct ExportData {
+    version: u32,
+    connections: Vec<ConnectionConfig>,
+    groups: Vec<Group>,
+}
 
 // ── 连接 CRUD ──
 
@@ -90,6 +99,76 @@ pub async fn save_settings(
     settings: AppSettings,
 ) -> Result<(), String> {
     storage.save_settings(settings).map_err(|e| e.to_string())
+}
+
+// ── 导入/导出 ──
+
+#[tauri::command]
+pub async fn export_connections(
+    storage: State<'_, Arc<StorageService>>,
+    file_path: String,
+) -> Result<(), String> {
+    let connections = storage.load_connections().map_err(|e| e.to_string())?;
+    let groups = storage.load_groups().map_err(|e| e.to_string())?;
+    // 导出时清除 auth_ref（密码不导出）
+    let clean_conns: Vec<ConnectionConfig> = connections
+        .into_iter()
+        .map(|mut c| {
+            c.auth_ref = String::new();
+            if let Some(ref mut jh) = c.jump_host {
+                jh.auth_ref = String::new();
+                jh.auth = xk_protocol::AuthMethod::None;
+            }
+            c
+        })
+        .collect();
+    let data = ExportData {
+        version: 1,
+        connections: clean_conns,
+        groups,
+    };
+    let json = serde_json::to_string_pretty(&data)
+        .map_err(|e| format!("serialize: {e}"))?;
+    std::fs::write(&file_path, json)
+        .map_err(|e| format!("write file: {e}"))
+}
+
+#[tauri::command]
+pub async fn import_connections(
+    storage: State<'_, Arc<StorageService>>,
+    file_path: String,
+) -> Result<u32, String> {
+    let json = std::fs::read_to_string(&file_path)
+        .map_err(|e| format!("read file: {e}"))?;
+    let data: ExportData = serde_json::from_str(&json)
+        .map_err(|e| format!("parse: {e}"))?;
+
+    let existing = storage.load_connections().map_err(|e| e.to_string())?;
+    let existing_ids: std::collections::HashSet<String> =
+        existing.iter().map(|c| c.id.clone()).collect();
+
+    let mut imported = 0u32;
+    for conn in data.connections {
+        if existing_ids.contains(&conn.id) {
+            continue; // 跳过重复 ID
+        }
+        storage.save_connection(conn).map_err(|e| e.to_string())?;
+        imported += 1;
+    }
+
+    // 合并分组（跳过同名分组）
+    let existing_groups = storage.load_groups().map_err(|e| e.to_string())?;
+    let existing_gnames: std::collections::HashSet<String> =
+        existing_groups.iter().map(|g| g.name.clone()).collect();
+    let mut merged_groups = existing_groups;
+    for g in data.groups {
+        if !existing_gnames.contains(&g.name) {
+            merged_groups.push(g);
+        }
+    }
+    storage.save_groups(merged_groups).map_err(|e| e.to_string())?;
+
+    Ok(imported)
 }
 
 // ── 隧道规则 CRUD ──

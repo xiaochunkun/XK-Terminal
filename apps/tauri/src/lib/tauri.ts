@@ -248,6 +248,14 @@ export const api = {
   deleteSecret: (key: string) =>
     invoke<void>('delete_secret', { key }),
 
+  /** 导出连接配置到 JSON 文件 */
+  exportConnections: (filePath: string) =>
+    invoke<void>('export_connections', { file_path: filePath }),
+
+  /** 导入连接配置（返回导入数量） */
+  importConnections: (filePath: string) =>
+    invoke<number>('import_connections', { file_path: filePath }),
+
   // ── 文件管理（SFTP / FTP）──
 
   /** 为 SSH 会话初始化 SFTP 子系统 */
