@@ -119,6 +119,12 @@ impl FileManager for FtpFileManager {
     async fn write_file(&self, path: &str, content: &str) -> Result<()> {
         self.write_remote_bytes(path, content.as_bytes()).await
     }
+
+    async fn chmod(&self, _path: &str, _mode: u32) -> Result<()> {
+        Err(XkError::FtpError {
+            reason: "chmod not supported over FTP".into(),
+        })
+    }
 }
 
 impl FtpFileManager {
@@ -196,6 +202,8 @@ fn parse_mlsd_lines(lines: &[String], base_path: &str) -> Vec<FileEntry> {
                 permissions: None,
                 modified: system_time_to_timestamp(f.modified()),
                 owner: f.uid().map(|u| u.to_string()),
+                is_symlink: false,
+                link_target: None,
             })
         })
         .collect()
@@ -224,6 +232,8 @@ fn parse_list_lines(lines: &[String], base_path: &str) -> Vec<FileEntry> {
                 permissions: None,
                 modified: system_time_to_timestamp(f.modified()),
                 owner: f.uid().map(|u| u.to_string()),
+                is_symlink: false,
+                link_target: None,
             })
         })
         .collect()

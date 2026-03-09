@@ -124,6 +124,50 @@ pub async fn file_write(
         .map_err(|e| e.to_string())
 }
 
+/// 修改远程文件权限
+#[tauri::command]
+pub async fn file_chmod(
+    state: State<'_, Arc<Mutex<SessionManager>>>,
+    id: SessionId,
+    path: String,
+    mode: u32,
+) -> Result<(), String> {
+    let mgr = state.lock().await;
+    mgr.file_chmod(&id, &path, mode)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 递归下载远程目录到本地
+#[tauri::command]
+pub async fn file_download_dir(
+    state: State<'_, Arc<Mutex<SessionManager>>>,
+    id: SessionId,
+    remote_dir: String,
+    local_dir: String,
+) -> Result<(), String> {
+    let local = PathBuf::from(&local_dir);
+    let mgr = state.lock().await;
+    mgr.file_download_dir(&id, &remote_dir, &local)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 递归上传本地目录到远程
+#[tauri::command]
+pub async fn file_upload_dir(
+    state: State<'_, Arc<Mutex<SessionManager>>>,
+    id: SessionId,
+    local_dir: String,
+    remote_dir: String,
+) -> Result<(), String> {
+    let local = PathBuf::from(&local_dir);
+    let mgr = state.lock().await;
+    mgr.file_upload_dir(&id, &local, &remote_dir)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// 跨服务器传输文件
 #[tauri::command]
 pub async fn file_transfer(

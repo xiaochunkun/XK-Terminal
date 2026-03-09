@@ -69,6 +69,9 @@ interface FileListProps {
   onDelete?: (paths: string[]) => void;
   onDownload?: (paths: string[]) => void;
   onTransfer?: (entry: FileEntry) => void;
+  onCompress?: (paths: string[]) => void;
+  onDecompress?: (entry: FileEntry) => void;
+  onChmod?: (entry: FileEntry) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -83,6 +86,9 @@ export default function FileList({
   onDelete,
   onDownload,
   onTransfer,
+  onCompress,
+  onDecompress,
+  onChmod,
 }: FileListProps) {
   const browser = useSftpStore((s) => s.browsers[sessionId]);
   const { selectItem, selectAll, setSort, navigate } = useSftpStore();
@@ -193,6 +199,23 @@ export default function FileList({
         disabled: entry.is_dir,
       },
       {
+        label: '压缩为...',
+        icon: IconFileArchive,
+        onClick: () => onCompress?.(selected.length > 0 ? selected : [entry.path]),
+      },
+      ...(!entry.is_dir ? [{
+            label: '修改权限...',
+            icon: IconFileText,
+            onClick: () => onChmod?.(entry),
+          }] : []),
+      ...((entry.name.match(/\.(tar\.gz|tgz|tar\.bz2|tar\.xz|tar|zip|gz|bz2|xz|7z|rar)$/i) && !entry.is_dir)
+        ? [{
+            label: '解压到当前目录',
+            icon: IconFileArchive,
+            onClick: () => onDecompress?.(entry),
+          }]
+        : []),
+      {
         label: '复制路径',
         icon: IconCopy,
         onClick: () => navigator.clipboard.writeText(entry.path).catch(() => {}),
@@ -205,7 +228,7 @@ export default function FileList({
         onClick: () => onDelete?.(selected.length > 0 ? selected : [entry.path]),
       },
     ];
-  }, [ctxMenu, selectedPaths, sessionId, navigate, onOpenFile, onDownload, onNewFolder, onNewFile, onDelete, onTransfer]);
+  }, [ctxMenu, selectedPaths, sessionId, navigate, onOpenFile, onDownload, onNewFolder, onNewFile, onDelete, onTransfer, onCompress, onDecompress, onChmod]);
 
   // 排序箭头
   const SortArrow = ({ field }: { field: SortField }) => {
@@ -285,6 +308,9 @@ export default function FileList({
                   className={`shrink-0 ${entry.is_dir ? 'text-primary' : 'text-text3'}`}
                 />
                 <span className="truncate">{entry.name}</span>
+                {entry.is_symlink && (
+                  <span className="text-text3 text-[10px] shrink-0" title={entry.link_target ?? ''}>→ {entry.link_target ?? '?'}</span>
+                )}
               </div>
               <div className="w-24 shrink-0 px-2 text-right text-text3 tabular-nums">
                 {entry.is_dir ? '-' : formatSize(entry.size)}

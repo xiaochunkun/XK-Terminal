@@ -75,6 +75,9 @@ pub struct ConnectionConfig {
     /// SSH Agent 转发开关
     #[serde(default)]
     pub forward_agent: bool,
+    /// FTP TLS 加密开关
+    #[serde(default)]
+    pub use_tls: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -126,6 +129,10 @@ pub struct FileEntry {
     pub permissions: Option<String>,
     pub modified: Option<i64>,
     pub owner: Option<String>,
+    #[serde(default)]
+    pub is_symlink: bool,
+    #[serde(default)]
+    pub link_target: Option<String>,
 }
 
 /// 文件传输进度

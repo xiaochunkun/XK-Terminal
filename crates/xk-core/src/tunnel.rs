@@ -434,6 +434,7 @@ pub async fn resolve_ssh_ref(
                 jump_host: jump_host.clone(),
                 tunnels: vec![],
                 forward_agent: false,
+                use_tls: false,
                 created_at: 0,
                 updated_at: 0,
             };

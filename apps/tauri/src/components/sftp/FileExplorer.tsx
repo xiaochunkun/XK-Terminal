@@ -1,5 +1,6 @@
 import { useEffect, useCallback, useState } from 'react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { api, pickUploadFiles, pickDownloadPath, type FileEntry } from '../../lib/tauri';
 import { useSftpStore } from '../../stores/sftpStore';
 import { useSessionStore } from '../../stores/sessionStore';
@@ -8,6 +9,9 @@ import PathBreadcrumb from './PathBreadcrumb';
 import FileToolbar from './FileToolbar';
 import FileList from './FileList';
 import TransferDialog from './TransferDialog';
+import CompressDialog from './CompressDialog';
+import ChmodDialog from './ChmodDialog';
+import TransferProgressBar from './TransferProgressBar';
 import { IconLoader, IconUpload } from '../../lib/icons';
 
 interface FileExplorerProps {
@@ -24,6 +28,8 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
   const [initializing, setInitializing] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [transferTarget, setTransferTarget] = useState<{ path: string; name: string } | null>(null);
+  const [compressPaths, setCompressPaths] = useState<string[] | null>(null);
+  const [chmodTarget, setChmodTarget] = useState<{ path: string; mode: string | null } | null>(null);
 
   // 拖拽上传：监听 Tauri WebView drag-drop 事件
   useEffect(() => {
@@ -183,23 +189,32 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
 
     for (const p of toDownload) {
       const entry = entries.find((e) => e.path === p);
-      if (!entry || entry.is_dir) continue; // 跳过目录
+      if (!entry) continue;
 
       try {
-        const localPath = await pickDownloadPath(entry.name);
-        if (!localPath) continue; // 用户取消
-        await api.fileDownload(sessionId, entry.path, localPath);
-        successCount++;
+        if (entry.is_dir) {
+          // 目录递归下载
+          const localDir = await openDialog({ directory: true, title: `下载目录 ${entry.name} 到...` });
+          if (!localDir) continue;
+          const targetDir = `${localDir}/${entry.name}`;
+          await api.fileDownloadDir(sessionId, entry.path, targetDir);
+          successCount++;
+        } else {
+          const localPath = await pickDownloadPath(entry.name);
+          if (!localPath) continue;
+          await api.fileDownload(sessionId, entry.path, localPath);
+          successCount++;
+        }
       } catch {
         errorCount++;
       }
     }
 
     if (successCount > 0) {
-      showToast({ type: 'success', message: `已下载 ${successCount} 个文件` });
+      showToast({ type: 'success', message: `已下载 ${successCount} 个项目` });
     }
     if (errorCount > 0) {
-      showToast({ type: 'error', message: `${errorCount} 个文件下载失败` });
+      showToast({ type: 'error', message: `${errorCount} 个项目下载失败` });
     }
   }, [sessionId, browser?.selectedPaths, browser?.entries, showToast]);
 
@@ -231,6 +246,39 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
       showToast({ type: 'error', message: `${errorCount} 个文件上传失败` });
     }
     await refresh(sessionId);
+  }, [sessionId, browser?.currentPath, refresh, showToast]);
+
+  const handleDecompress = useCallback(async (entry: FileEntry) => {
+    const dir = browser?.currentPath ?? '/';
+    const name = entry.name;
+    let cmd: string;
+    if (name.match(/\.(tar\.gz|tgz)$/i)) {
+      cmd = `cd '${dir}' && tar xzf '${entry.path}'`;
+    } else if (name.match(/\.tar\.bz2$/i)) {
+      cmd = `cd '${dir}' && tar xjf '${entry.path}'`;
+    } else if (name.match(/\.tar\.xz$/i)) {
+      cmd = `cd '${dir}' && tar xJf '${entry.path}'`;
+    } else if (name.match(/\.tar$/i)) {
+      cmd = `cd '${dir}' && tar xf '${entry.path}'`;
+    } else if (name.match(/\.zip$/i)) {
+      cmd = `cd '${dir}' && unzip -o '${entry.path}'`;
+    } else if (name.match(/\.gz$/i)) {
+      cmd = `cd '${dir}' && gunzip -k '${entry.path}'`;
+    } else {
+      showToast({ type: 'error', message: `不支持的压缩格式: ${name}` });
+      return;
+    }
+    try {
+      const result = await api.sessionExec(sessionId, cmd);
+      if (result.stderr && result.exit_code !== 0) {
+        showToast({ type: 'error', message: `解压失败: ${result.stderr}` });
+      } else {
+        showToast({ type: 'success', message: `已解压 ${name}` });
+      }
+      await refresh(sessionId);
+    } catch (err) {
+      showToast({ type: 'error', message: `解压失败: ${err}` });
+    }
   }, [sessionId, browser?.currentPath, refresh, showToast]);
 
   // ----- 渲染 -----
@@ -270,6 +318,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
         currentPath={browser.currentPath}
         onNavigate={(path) => navigate(sessionId, path)}
       />
+      <TransferProgressBar sessionId={sessionId} />
       <FileList
         sessionId={sessionId}
         onOpenFile={onOpenFile}
@@ -278,6 +327,9 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
         onDelete={handleDelete}
         onDownload={handleDownload}
         onTransfer={(entry) => setTransferTarget({ path: entry.path, name: entry.name })}
+        onCompress={(paths) => setCompressPaths(paths)}
+        onDecompress={handleDecompress}
+        onChmod={(entry) => setChmodTarget({ path: entry.path, mode: entry.permissions })}
       />
 
       {/* 拖拽上传视觉反馈覆盖层 */}
@@ -288,6 +340,34 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
             <span className="text-sm font-medium">松开上传文件</span>
           </div>
         </div>
+      )}
+
+      {/* chmod 对话框 */}
+      {chmodTarget && (
+        <ChmodDialog
+          sessionId={sessionId}
+          path={chmodTarget.path}
+          currentMode={chmodTarget.mode}
+          onClose={() => setChmodTarget(null)}
+          onDone={async () => {
+            setChmodTarget(null);
+            await refresh(sessionId);
+          }}
+        />
+      )}
+
+      {/* 压缩对话框 */}
+      {compressPaths && (
+        <CompressDialog
+          sessionId={sessionId}
+          paths={compressPaths}
+          currentDir={browser.currentPath}
+          onClose={() => setCompressPaths(null)}
+          onDone={async () => {
+            setCompressPaths(null);
+            await refresh(sessionId);
+          }}
+        />
       )}
 
       {/* 跨服务器传输对话框 */}

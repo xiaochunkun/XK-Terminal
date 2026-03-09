@@ -293,6 +293,164 @@ impl SessionManager {
         self.get_file_manager(id)?.write_file(path, content).await
     }
 
+    pub async fn file_chmod(&self, id: &str, path: &str, mode: u32) -> Result<()> {
+        let cmd = format!("chmod {:o} '{}'", mode, path.replace('\'', "'\\''"));
+        let result = self.exec(id, &cmd).await?;
+        if result.exit_code != 0 && !result.stderr.is_empty() {
+            return Err(XkError::Other(format!("chmod failed: {}", result.stderr)));
+        }
+        Ok(())
+    }
+
+    /// 递归下载远程目录到本地
+    pub async fn file_download_dir(
+        &self,
+        id: &str,
+        remote_dir: &str,
+        local_dir: &Path,
+    ) -> Result<()> {
+        let fm = self.get_file_manager(id)?;
+
+        // 收集所有文件列表
+        let mut file_list: Vec<(String, u64)> = Vec::new();
+        let mut dirs_to_scan = vec![remote_dir.to_string()];
+        while let Some(dir) = dirs_to_scan.pop() {
+            let entries = fm.list(&dir).await?;
+            for entry in entries {
+                if entry.is_dir {
+                    dirs_to_scan.push(entry.path.clone());
+                } else {
+                    file_list.push((entry.path.clone(), entry.size));
+                }
+            }
+        }
+
+        let files_total = file_list.len();
+        let bytes_total: u64 = file_list.iter().map(|(_, s)| *s).sum();
+        let mut files_done = 0usize;
+        let mut bytes_done = 0u64;
+
+        // 创建本地根目录
+        tokio::fs::create_dir_all(local_dir)
+            .await
+            .map_err(|e| XkError::Io(format!("create local dir: {e}")))?;
+
+        let remote_prefix = remote_dir.trim_end_matches('/');
+        let prefix_len = remote_prefix.len();
+
+        for (remote_path, size) in &file_list {
+            // 计算相对路径
+            let rel = &remote_path[prefix_len..];
+            let local_path = local_dir.join(rel.trim_start_matches('/'));
+
+            // 创建父目录
+            if let Some(parent) = local_path.parent() {
+                tokio::fs::create_dir_all(parent)
+                    .await
+                    .map_err(|e| XkError::Io(format!("create dir: {e}")))?;
+            }
+
+            // 下载文件
+            fm.download(remote_path, &local_path).await?;
+            files_done += 1;
+            bytes_done += size;
+
+            // 发送进度
+            let file_name = remote_path.rsplit('/').next().unwrap_or(remote_path).to_string();
+            let _ = self
+                .event_tx
+                .send(SessionEvent::TransferProgress {
+                    session_id: id.to_string(),
+                    file_name,
+                    files_done,
+                    files_total,
+                    bytes_done,
+                    bytes_total,
+                })
+                .await;
+        }
+
+        Ok(())
+    }
+
+    /// 递归上传本地目录到远程
+    pub async fn file_upload_dir(
+        &self,
+        id: &str,
+        local_dir: &Path,
+        remote_dir: &str,
+    ) -> Result<()> {
+        let fm = self.get_file_manager(id)?;
+
+        // 收集所有本地文件
+        let mut file_list: Vec<(std::path::PathBuf, u64)> = Vec::new();
+        let mut dirs_to_scan = vec![local_dir.to_path_buf()];
+        while let Some(dir) = dirs_to_scan.pop() {
+            let mut read_dir = tokio::fs::read_dir(&dir)
+                .await
+                .map_err(|e| XkError::Io(format!("read local dir: {e}")))?;
+            while let Ok(Some(entry)) = read_dir.next_entry().await {
+                let ft = entry.file_type().await.map_err(|e| XkError::Io(e.to_string()))?;
+                if ft.is_dir() {
+                    dirs_to_scan.push(entry.path());
+                } else {
+                    let meta = entry.metadata().await.map_err(|e| XkError::Io(e.to_string()))?;
+                    file_list.push((entry.path(), meta.len()));
+                }
+            }
+        }
+
+        let files_total = file_list.len();
+        let bytes_total: u64 = file_list.iter().map(|(_, s)| *s).sum();
+        let mut files_done = 0usize;
+        let mut bytes_done = 0u64;
+
+        // 创建远程根目录
+        let _ = fm.mkdir(remote_dir).await;
+
+        let local_prefix = local_dir.to_string_lossy();
+
+        for (local_path, size) in &file_list {
+            let local_str = local_path.to_string_lossy();
+            let rel = local_str.strip_prefix(local_prefix.as_ref()).unwrap_or(&local_str);
+            let rel_unix = rel.replace('\\', "/");
+            let remote_path = if remote_dir.ends_with('/') {
+                format!("{}{}", remote_dir.trim_end_matches('/'), rel_unix)
+            } else {
+                format!("{}{}", remote_dir, rel_unix)
+            };
+
+            // 创建远程父目录
+            if let Some(parent) = remote_path.rsplit_once('/') {
+                let _ = fm.mkdir(parent.0).await;
+            }
+
+            // 上传文件
+            fm.upload(local_path, &remote_path).await?;
+            files_done += 1;
+            bytes_done += size;
+
+            // 发送进度
+            let file_name = local_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let _ = self
+                .event_tx
+                .send(SessionEvent::TransferProgress {
+                    session_id: id.to_string(),
+                    file_name,
+                    files_done,
+                    files_total,
+                    bytes_done,
+                    bytes_total,
+                })
+                .await;
+        }
+
+        Ok(())
+    }
+
     /// 跨服务器传输（源会话 → 目标会话）
     pub async fn file_transfer(
         &self,

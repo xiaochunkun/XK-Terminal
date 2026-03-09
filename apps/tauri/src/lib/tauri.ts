@@ -51,6 +51,7 @@ export interface ConnectionConfig {
   jump_host: JumpHost | null;
   tunnels: Tunnel[];
   forward_agent: boolean;
+  use_tls: boolean;
   created_at: number;
   updated_at: number;
 }
@@ -70,6 +71,8 @@ export interface FileEntry {
   permissions: string | null;
   modified: number | null;   // Unix timestamp (seconds)
   owner: string | null;
+  is_symlink: boolean;
+  link_target: string | null;
 }
 
 // ── AI 类型 ──
@@ -283,6 +286,18 @@ export const api = {
   fileWrite: (id: SessionId, path: string, content: string) =>
     invoke<void>('file_write', { id, path, content }),
 
+  /** 递归下载远程目录到本地 */
+  fileDownloadDir: (id: SessionId, remoteDir: string, localDir: string) =>
+    invoke<void>('file_download_dir', { id, remote_dir: remoteDir, local_dir: localDir }),
+
+  /** 修改远程文件权限 */
+  fileChmod: (id: SessionId, path: string, mode: number) =>
+    invoke<void>('file_chmod', { id, path, mode }),
+
+  /** 递归上传本地目录到远程 */
+  fileUploadDir: (id: SessionId, localDir: string, remoteDir: string) =>
+    invoke<void>('file_upload_dir', { id, local_dir: localDir, remote_dir: remoteDir }),
+
   /** 跨服务器传输文件 */
   fileTransfer: (srcId: SessionId, dstId: SessionId, srcPath: string, dstDir: string) =>
     invoke<void>('file_transfer', { src_id: srcId, dst_id: dstId, src_path: srcPath, dst_dir: dstDir }),
@@ -409,6 +424,26 @@ export function onSessionClosed(
   cb: (id: SessionId) => void,
 ): Promise<UnlistenFn> {
   return listen<string>('session:closed', (event) => {
+    cb(event.payload);
+  });
+}
+
+/**
+ * 监听文件传输进度
+ */
+export interface TransferProgressPayload {
+  session_id: string;
+  file_name: string;
+  files_done: number;
+  files_total: number;
+  bytes_done: number;
+  bytes_total: number;
+}
+
+export function onTransferProgress(
+  cb: (payload: TransferProgressPayload) => void,
+): Promise<UnlistenFn> {
+  return listen<TransferProgressPayload>('transfer:progress', (event) => {
     cb(event.payload);
   });
 }

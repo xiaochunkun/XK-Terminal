@@ -87,6 +87,14 @@ impl FileManager for SftpFileManager {
                 let permissions = metadata.permissions.map(|p| format!("{:o}", p));
                 let owner = metadata.uid.map(|u| u.to_string());
 
+                let is_symlink = e.file_type().is_symlink();
+                let link_target = if is_symlink {
+                    // readlink 需要异步调用，这里先标记，后续批量解析
+                    None
+                } else {
+                    None
+                };
+
                 FileEntry {
                     name,
                     path: full_path,
@@ -95,6 +103,8 @@ impl FileManager for SftpFileManager {
                     permissions,
                     modified,
                     owner,
+                    is_symlink,
+                    link_target,
                 }
             })
             .collect();
@@ -188,5 +198,12 @@ impl FileManager for SftpFileManager {
                 reason: format!("write {path}: {e}"),
             })?;
         Ok(())
+    }
+
+    async fn chmod(&self, _path: &str, _mode: u32) -> Result<()> {
+        // SFTP setstat 对权限支持有限，实际 chmod 通过 SessionManager 的 SSH exec 实现
+        Err(XkError::SftpError {
+            reason: "use SSH exec for chmod".into(),
+        })
     }
 }

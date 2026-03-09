@@ -26,6 +26,7 @@ pub async fn local_connect(
         jump_host: None,
         tunnels: vec![],
         forward_agent: false,
+        use_tls: false,
         created_at: 0,
         updated_at: 0,
     };

@@ -39,6 +39,15 @@ pub enum SessionEvent {
     Data(SessionId, Vec<u8>),
     StateChanged(SessionId, SessionState),
     Closed(SessionId),
+    /// 文件传输进度
+    TransferProgress {
+        session_id: SessionId,
+        file_name: String,
+        files_done: usize,
+        files_total: usize,
+        bytes_done: u64,
+        bytes_total: u64,
+    },
     /// 主机密钥验证请求（首次连接 / 密钥变更）
     HostKeyVerify {
         session_id: SessionId,
@@ -77,4 +86,5 @@ pub trait FileManager: Send + Sync {
     async fn upload(&self, local: &Path, remote: &str) -> Result<()>;
     async fn read_file(&self, path: &str) -> Result<String>;
     async fn write_file(&self, path: &str, content: &str) -> Result<()>;
+    async fn chmod(&self, path: &str, mode: u32) -> Result<()>;
 }

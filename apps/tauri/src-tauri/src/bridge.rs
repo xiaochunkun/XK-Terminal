@@ -42,6 +42,24 @@ pub fn spawn_event_bridge(app: AppHandle, mut event_rx: mpsc::Receiver<SessionEv
                         error!(session_id = %id, error = %e, "emit session:closed failed");
                     }
                 }
+                SessionEvent::TransferProgress {
+                    session_id,
+                    file_name,
+                    files_done,
+                    files_total,
+                    bytes_done,
+                    bytes_total,
+                } => {
+                    let payload = serde_json::json!({
+                        "session_id": session_id,
+                        "file_name": file_name,
+                        "files_done": files_done,
+                        "files_total": files_total,
+                        "bytes_done": bytes_done,
+                        "bytes_total": bytes_total,
+                    });
+                    let _ = app.emit("transfer:progress", &payload);
+                }
                 SessionEvent::HostKeyVerify {
                     session_id,
                     host,

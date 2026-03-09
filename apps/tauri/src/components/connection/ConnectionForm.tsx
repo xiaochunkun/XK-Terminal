@@ -97,6 +97,7 @@ export default function ConnectionForm({
   const [jumpPassphrase, setJumpPassphrase] = useState('');
   const [jumpExpanded, setJumpExpanded] = useState(!!initial?.jump_host);
   const [forwardAgent, setForwardAgent] = useState(initial?.forward_agent ?? false);
+  const [useTls, setUseTls] = useState(initial?.use_tls ?? false);
 
   const connId = initial?.id ?? crypto.randomUUID();
 
@@ -130,10 +131,11 @@ export default function ConnectionForm({
       } : null,
       tunnels: [],
       forward_agent: protocol === 'ssh' ? forwardAgent : false,
+      use_tls: protocol === 'ftp' ? useTls : false,
       created_at: initial?.created_at ?? now,
       updated_at: now,
     };
-  }, [connId, name, host, port, username, authType, groupId, tagColor, initial, protocol, jumpEnabled, jumpHost, jumpPort, jumpUsername, jumpAuthType, forwardAgent]);
+  }, [connId, name, host, port, username, authType, groupId, tagColor, initial, protocol, jumpEnabled, jumpHost, jumpPort, jumpUsername, jumpAuthType, forwardAgent, useTls]);
 
   const getSecretValue = (): string => {
     if (authType === 'password') return password;
@@ -396,6 +398,19 @@ export default function ConnectionForm({
                 </div>
               )}
             </Field>
+          )}
+
+          {/* FTPS TLS */}
+          {protocol === 'ftp' && (
+            <label className="flex items-center gap-2 text-xs text-text2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useTls}
+                onChange={(e) => setUseTls(e.target.checked)}
+                className="accent-primary"
+              />
+              启用 TLS 加密（FTPS）
+            </label>
           )}
 
           {/* SSH Agent Forwarding */}
