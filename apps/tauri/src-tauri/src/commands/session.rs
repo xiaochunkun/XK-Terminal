@@ -7,6 +7,7 @@ use tokio::sync::Mutex;
 
 use xk_core::SessionManager;
 use xk_protocol::{ConnectionConfig, Protocol, SessionId};
+use xk_ssh::HostKeyPendingMap;
 
 /// 创建本地终端会话
 #[tauri::command]
@@ -117,12 +118,10 @@ pub async fn test_connection(
 /// 响应主机密钥验证请求（前端弹窗确认后调用）
 #[tauri::command]
 pub async fn host_key_respond(
-    state: State<'_, Arc<Mutex<SessionManager>>>,
+    pending: State<'_, HostKeyPendingMap>,
     session_id: String,
     accept: bool,
 ) -> Result<(), String> {
-    let mgr = state.lock().await;
-    let pending = &mgr.host_key_pending;
     let mut map = pending.lock().await;
     if let Some(tx) = map.remove(&session_id) {
         let _ = tx.send(accept);

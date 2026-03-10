@@ -8,6 +8,7 @@ use tauri::Manager;
 
 use tokio::sync::{mpsc, Mutex};
 use xk_core::SessionManager;
+use xk_ssh::HostKeyPendingMap;
 #[cfg(not(windows))]
 use xk_storage::PlainTextSecretStore;
 use xk_storage::StorageService;
@@ -48,9 +49,16 @@ fn main() {
         secrets.clone(),
     )));
 
+    // 提取 host_key_pending 为独立 State，避免 host_key_respond 与 connect 死锁
+    let host_key_pending: HostKeyPendingMap = {
+        let mgr = manager.blocking_lock();
+        mgr.host_key_pending.clone()
+    };
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(manager)
+        .manage(host_key_pending)                  // HostKeyPendingMap — 独立于 SessionManager 锁
         .manage(storage)                        // Arc<StorageService> — 存储命令使用
         .manage(secrets)                        // Arc<dyn SecretStore> — 密钥命令使用
         .invoke_handler(tauri::generate_handler![

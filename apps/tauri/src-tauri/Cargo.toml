@@ -8,6 +8,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 xk-core = { path = "../../../crates/xk-core" }
 xk-protocol = { path = "../../../crates/xk-protocol" }
+xk-ssh = { path = "../../../crates/xk-ssh" }
 xk-storage = { path = "../../../crates/xk-storage" }
 xk-launcher = { path = "../../../crates/xk-launcher" }
 tokio = { workspace = true }
