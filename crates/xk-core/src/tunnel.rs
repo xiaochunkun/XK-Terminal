@@ -175,9 +175,13 @@ impl TunnelManager {
         let remote_host = rule.remote_host.clone();
         let remote_port = rule.remote_port;
         let tid = tunnel_id.to_string();
+        let listener_addr = listener
+            .local_addr()
+            .map(|addr| addr.to_string())
+            .unwrap_or_else(|_| format!("127.0.0.1:{}", rule.local_port));
 
         tokio::spawn(async move {
-            info!(tunnel_id = %tid, "LocalForward listener started on 127.0.0.1:{}", listener.local_addr().unwrap());
+            info!(tunnel_id = %tid, "LocalForward listener started on {}", listener_addr);
             loop {
                 tokio::select! {
                     accept = listener.accept() => {
@@ -230,9 +234,13 @@ impl TunnelManager {
             })?;
 
         let tid = tunnel_id.to_string();
+        let listener_addr = listener
+            .local_addr()
+            .map(|addr| addr.to_string())
+            .unwrap_or_else(|_| format!("127.0.0.1:{}", rule.local_port));
 
         tokio::spawn(async move {
-            info!(tunnel_id = %tid, "SOCKS5 Dynamic listener started on 127.0.0.1:{}", listener.local_addr().unwrap());
+            info!(tunnel_id = %tid, "SOCKS5 Dynamic listener started on {}", listener_addr);
             loop {
                 tokio::select! {
                     accept = listener.accept() => {

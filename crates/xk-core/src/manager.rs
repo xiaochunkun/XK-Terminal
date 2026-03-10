@@ -41,7 +41,6 @@ pub struct SnapshotSection {
 struct SessionHandle {
     cmd_tx: mpsc::Sender<SessionCommand>,
     protocol: Protocol,
-    name: String,
     /// 文件管理器（SFTP / FTP），按需初始化
     file_manager: Option<Arc<dyn FileManager>>,
     /// SSH 专用：底层 client handle，用于按需初始化 SFTP
@@ -101,7 +100,6 @@ impl SessionManager {
                     SessionHandle {
                         cmd_tx,
                         protocol: config.protocol.clone(),
-                        name: config.name.clone(),
                         file_manager: None,
                         ssh_client_ref: None,
                     },
@@ -123,7 +121,6 @@ impl SessionManager {
                     SessionHandle {
                         cmd_tx,
                         protocol: config.protocol.clone(),
-                        name: config.name.clone(),
                         file_manager: None,
                         ssh_client_ref: Some(client_ref),
                     },
@@ -138,7 +135,6 @@ impl SessionManager {
                     SessionHandle {
                         cmd_tx,
                         protocol: config.protocol.clone(),
-                        name: config.name.clone(),
                         file_manager: Some(file_manager),
                         ssh_client_ref: None,
                     },
@@ -152,7 +148,6 @@ impl SessionManager {
                     SessionHandle {
                         cmd_tx,
                         protocol: config.protocol.clone(),
-                        name: config.name.clone(),
                         file_manager: None,
                         ssh_client_ref: None,
                     },
@@ -760,6 +755,11 @@ impl SessionManager {
     /// 获取 StorageService 引用
     pub fn storage(&self) -> &StorageService {
         &self.storage
+    }
+
+    /// 获取 SecretStore 引用
+    pub fn secrets(&self) -> &dyn SecretStore {
+        self.secrets.as_ref()
     }
 
     /// 清理已关闭的会话（cmd_tx 已关闭的）

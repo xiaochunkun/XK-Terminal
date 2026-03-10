@@ -61,6 +61,8 @@ fun ConnectionFormScreen(
     var expanded by remember { mutableStateOf(false) }
 
     val protocol = PROTOCOLS[protocolIndex].second
+    val parsedPort = port.toIntOrNull()
+    val portValid = parsedPort != null && parsedPort in 1..65535
 
     Scaffold(
         topBar = {
@@ -130,6 +132,7 @@ fun ConnectionFormScreen(
                     label = { Text("端口") },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
+                    isError = port.isNotBlank() && !portValid,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
             }
@@ -155,12 +158,13 @@ fun ConnectionFormScreen(
 
             Button(
                 onClick = {
+                    if (!portValid) return@Button
                     val conn = MobileSavedConnection(
                         id = UUID.randomUUID().toString(),
                         name = name.ifBlank { "$host:$port" },
                         protocol = protocol,
                         host = host,
-                        port = (port.toIntOrNull() ?: 22).toUShort(),
+                        port = parsedPort!!.toUShort(),
                         username = username,
                         groupId = null,
                         tagColor = null,
@@ -169,7 +173,7 @@ fun ConnectionFormScreen(
                     onSaved()
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = host.isNotBlank() && username.isNotBlank(),
+                enabled = host.isNotBlank() && username.isNotBlank() && portValid,
             ) {
                 Text("保存")
             }

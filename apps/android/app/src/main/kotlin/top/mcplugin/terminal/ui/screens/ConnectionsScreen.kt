@@ -39,6 +39,8 @@ fun ConnectionsScreen(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
+    val parsedPort = port.toIntOrNull()
+    val portValid = parsedPort != null && parsedPort in 1..65535
 
     Column(
         modifier = Modifier
@@ -74,6 +76,7 @@ fun ConnectionsScreen(
             label = { Text("端口") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            isError = port.isNotBlank() && !portValid,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
 
@@ -98,11 +101,11 @@ fun ConnectionsScreen(
 
         Button(
             onClick = {
-                if (host.isNotBlank() && username.isNotBlank()) {
+                if (host.isNotBlank() && username.isNotBlank() && portValid) {
                     viewModel.connectSsh(
                         name = name.ifBlank { "$host:$port" },
                         host = host,
-                        port = port.toIntOrNull() ?: 22,
+                        port = parsedPort!!,
                         username = username,
                         password = password,
                     )
@@ -110,7 +113,7 @@ fun ConnectionsScreen(
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = host.isNotBlank() && username.isNotBlank(),
+            enabled = host.isNotBlank() && username.isNotBlank() && portValid,
         ) {
             Text("连接 SSH")
         }

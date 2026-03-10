@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUiStore } from '../../stores/uiStore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useSessionStore } from '../../stores/sessionStore';
-import { useToastStore } from '../../stores/toastStore';
 import { api, type ConnectionConfig } from '../../lib/tauri';
+import { openConnectionSession, openLocalTerminal } from '../../lib/sessionActions';
 import {
   IconSearch,
   IconConnSSH,
@@ -71,9 +71,6 @@ export default function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const connections = useConnectionStore((s) => s.connections);
-  const { addSession, removeSession, sessions } = useSessionStore();
-  const { updateConnection } = useConnectionStore();
-  const showToast = useToastStore((s) => s.show);
   const togglePanel = useUiStore((s) => s.togglePanel);
   const setShowConnectionForm = useUiStore((s) => s.setShowConnectionForm);
 
@@ -95,72 +92,8 @@ export default function CommandPalette() {
   // ── Build connection items ──
   const handleConnect = useCallback(async (conn: ConnectionConfig) => {
     setOpen(false);
-
-    // RDP / VNC → launch external
-    if (conn.protocol === 'rdp') {
-      try {
-        await api.rdpLaunch(conn);
-        showToast({ type: 'success', message: `RDP 已启动: ${conn.name}` });
-      } catch (err) {
-        showToast({ type: 'error', message: `启动 RDP 失败: ${err}` });
-      }
-      return;
-    }
-    if (conn.protocol === 'vnc') {
-      try {
-        await api.vncLaunch(conn);
-        showToast({ type: 'success', message: `VNC 已启动: ${conn.name}` });
-      } catch (err) {
-        showToast({ type: 'error', message: `启动 VNC 失败: ${err}` });
-      }
-      return;
-    }
-
-    // Check for existing active session
-    const existingSession = Object.values(sessions).find(
-      (s) => s.connectionId === conn.id && (s.state === 'connecting' || s.state === 'connected'),
-    );
-    if (existingSession) {
-      useSessionStore.getState().setActiveSession(existingSession.id);
-      return;
-    }
-
-    const isFtp = conn.protocol === 'ftp';
-    const viewMode = isFtp ? 'sftp' as const : 'terminal' as const;
-    const tempId = crypto.randomUUID();
-    addSession(tempId, {
-      id: tempId,
-      name: conn.name,
-      protocol: conn.protocol,
-      state: 'connecting',
-      connectionId: conn.id,
-      viewMode,
-    });
-
-    try {
-      let sessionId: string;
-      if (isFtp) {
-        sessionId = await api.ftpConnect(conn);
-      } else if (conn.protocol === 'telnet') {
-        sessionId = await api.telnetConnect(conn);
-      } else {
-        sessionId = await api.sshConnect(conn);
-      }
-      removeSession(tempId);
-      addSession(sessionId, {
-        id: sessionId,
-        name: conn.name,
-        protocol: conn.protocol,
-        state: 'connected',
-        connectionId: conn.id,
-        viewMode,
-      });
-      await updateConnection({ ...conn, updated_at: Date.now() }).catch(() => {});
-    } catch (err) {
-      removeSession(tempId);
-      showToast({ type: 'error', message: `连接 ${conn.name} 失败: ${err}` });
-    }
-  }, [sessions, addSession, removeSession, updateConnection, showToast, setOpen]);
+    await openConnectionSession(conn);
+  }, [setOpen]);
 
   // ── Build all items ──
   const allItems = useMemo<PaletteItem[]>(() => {
@@ -193,18 +126,7 @@ export default function CommandPalette() {
       icon: IconTerminal,
       action: async () => {
         setOpen(false);
-        try {
-          const sessionId = await api.localConnect();
-          addSession(sessionId, {
-            id: sessionId,
-            name: '本地终端',
-            protocol: 'local',
-            state: 'connected',
-            viewMode: 'terminal',
-          });
-        } catch (err) {
-          showToast({ type: 'error', message: `创建终端失败: ${err}` });
-        }
+        await openLocalTerminal();
       },
     });
     items.push({
@@ -230,7 +152,7 @@ export default function CommandPalette() {
     });
 
     return items;
-  }, [connections, handleConnect, setOpen, setShowConnectionForm, togglePanel, addSession, showToast]);
+  }, [connections, handleConnect, setOpen, setShowConnectionForm, togglePanel]);
 
   // ── 片段搜索项（仅查询非空时） ──
   const snippetItems = useMemo<PaletteItem[]>(() => {

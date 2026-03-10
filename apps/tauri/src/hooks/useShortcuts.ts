@@ -14,8 +14,8 @@
 import { useEffect } from 'react';
 import { useSessionStore } from '../stores/sessionStore';
 import { useUiStore } from '../stores/uiStore';
-import { useToastStore } from '../stores/toastStore';
 import { api } from '../lib/tauri';
+import { openLocalTerminal } from '../lib/sessionActions';
 
 export function useShortcuts() {
   useEffect(() => {
@@ -80,22 +80,7 @@ export function useShortcuts() {
       // Ctrl+T — 新建本地终端
       if (e.key === 't') {
         e.preventDefault();
-        api
-          .localConnect()
-          .then((sessionId) => {
-            useSessionStore.getState().addSession(sessionId, {
-              id: sessionId,
-              name: '本地终端',
-              protocol: 'local',
-              state: 'connected',
-              viewMode: 'terminal',
-            });
-          })
-          .catch((err) => {
-            useToastStore
-              .getState()
-              .show({ type: 'error', message: `创建终端失败: ${err}` });
-          });
+        void openLocalTerminal();
         return;
       }
     };

@@ -86,7 +86,7 @@ pub struct NapiSessionEvent {
 #[napi]
 pub struct NapiSessionManager {
     inner: Arc<Mutex<xk_core::SessionManager>>,
-    runtime: Arc<tokio::runtime::Runtime>,
+    _runtime: Arc<tokio::runtime::Runtime>,
     secrets: Arc<InMemorySecretStore>,
 }
 
@@ -146,7 +146,7 @@ impl NapiSessionManager {
 
         Ok(Self {
             inner: Arc::new(Mutex::new(manager)),
-            runtime: Arc::new(runtime),
+            _runtime: Arc::new(runtime),
             secrets,
         })
     }

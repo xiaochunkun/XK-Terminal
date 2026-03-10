@@ -32,6 +32,12 @@ if (-not (Test-Path $NdkBin)) {
     exit 1
 }
 $env:PATH = "$NdkBin;$env:PATH"
+$env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = "$NdkBin\aarch64-linux-android26-clang.cmd"
+$env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = "$NdkBin\x86_64-linux-android26-clang.cmd"
+$env:CC_aarch64_linux_android = $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+$env:AR_aarch64_linux_android = "$NdkBin\llvm-ar.exe"
+$env:CC_x86_64_linux_android = $env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER
+$env:AR_x86_64_linux_android = "$NdkBin\llvm-ar.exe"
 
 Write-Host "=== Building xk-core for Android ===" -ForegroundColor Cyan
 

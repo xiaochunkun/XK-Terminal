@@ -8,7 +8,11 @@ use tauri::Manager;
 
 use tokio::sync::{mpsc, Mutex};
 use xk_core::SessionManager;
-use xk_storage::{PlainTextSecretStore, StorageService};
+#[cfg(not(windows))]
+use xk_storage::PlainTextSecretStore;
+use xk_storage::StorageService;
+#[cfg(windows)]
+use xk_storage::WindowsSecretStore;
 
 fn main() {
     // 初始化 tracing 日志
@@ -20,11 +24,22 @@ fn main() {
     let (event_tx, event_rx) = mpsc::channel(1024);
 
     // 存储服务
-    let config_dir = StorageService::default_config_dir()
-        .unwrap_or_else(|| std::env::current_dir().unwrap().join(".xk-terminal"));
+    let config_dir = StorageService::default_config_dir().unwrap_or_else(|| {
+        std::env::current_dir()
+            .unwrap_or_else(|_| std::env::temp_dir())
+            .join(".xk-terminal")
+    });
     let storage = Arc::new(StorageService::new(config_dir.clone()));
-    let secrets: Arc<dyn xk_storage::SecretStore> =
-        Arc::new(PlainTextSecretStore::new(&config_dir));
+    let secrets: Arc<dyn xk_storage::SecretStore> = {
+        #[cfg(windows)]
+        {
+            Arc::new(WindowsSecretStore::new())
+        }
+        #[cfg(not(windows))]
+        {
+            Arc::new(PlainTextSecretStore::new(&config_dir))
+        }
+    };
 
     // SessionManager（Tauri managed state）
     let manager = Arc::new(Mutex::new(SessionManager::new(

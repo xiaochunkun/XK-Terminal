@@ -14,11 +14,15 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -53,6 +57,15 @@ fun AppNavigation() {
     val currentDestination = navBackStackEntry?.destination
     val terminalViewModel: TerminalViewModel = viewModel()
     val connectionViewModel: ConnectionViewModel = viewModel()
+    val terminalError by terminalViewModel.error.collectAsState()
+    val context = LocalContext.current
+
+    LaunchedEffect(terminalError) {
+        terminalError?.let { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            terminalViewModel.clearError()
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -84,13 +97,7 @@ fun AppNavigation() {
                     connectionVm = connectionViewModel,
                     onAddNew = { navController.navigate("connection_form") },
                     onConnect = { conn ->
-                        terminalViewModel.connectSsh(
-                            name = conn.name,
-                            host = conn.host,
-                            port = conn.port.toInt(),
-                            username = conn.username,
-                            password = "",
-                        )
+                        terminalViewModel.connectSaved(conn)
                         navController.navigate(Screen.Terminal.route) {
                             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                             launchSingleTop = true

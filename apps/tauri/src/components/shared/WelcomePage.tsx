@@ -1,8 +1,7 @@
 import { useState, useMemo } from 'react';
-import { useSessionStore } from '../../stores/sessionStore';
 import { useConnectionStore } from '../../stores/connectionStore';
-import { useToastStore } from '../../stores/toastStore';
-import { api, type ConnectionConfig } from '../../lib/tauri';
+import { type ConnectionConfig } from '../../lib/tauri';
+import { openConnectionSession, openLocalTerminal } from '../../lib/sessionActions';
 import {
   IconConnLocal,
   IconConnSSH,
@@ -58,68 +57,17 @@ function relativeTime(ts: number): string {
 // ---------------------------------------------------------------------------
 
 export default function WelcomePage() {
-  const addSession = useSessionStore((s) => s.addSession);
-  const removeSession = useSessionStore((s) => s.removeSession);
-  const sessions = useSessionStore((s) => s.sessions);
-  const { updateConnection } = useConnectionStore();
   const getRecentConnections = useConnectionStore((s) => s.getRecentConnections);
-  const showToast = useToastStore((s) => s.show);
   const [showForm, setShowForm] = useState(false);
 
   const recentConnections = useMemo(() => getRecentConnections(5), [getRecentConnections]);
 
   async function handleNewLocalTerminal() {
-    try {
-      const sessionId = await api.localConnect();
-      addSession(sessionId, {
-        id: sessionId,
-        name: '本地终端',
-        protocol: 'local',
-        state: 'connected',
-        viewMode: 'terminal',
-      });
-    } catch (err) {
-      showToast({ type: 'error', message: `创建终端失败: ${err}` });
-    }
+    await openLocalTerminal();
   }
 
   async function handleConnect(conn: ConnectionConfig) {
-    // 如果该连接已有活跃会话，切换到该标签页
-    const existingSession = Object.values(sessions).find(
-      (s) => s.connectionId === conn.id && (s.state === 'connecting' || s.state === 'connected'),
-    );
-    if (existingSession) {
-      useSessionStore.getState().setActiveSession(existingSession.id);
-      return;
-    }
-
-    const tempId = crypto.randomUUID();
-    addSession(tempId, {
-      id: tempId,
-      name: conn.name,
-      protocol: 'ssh',
-      state: 'connecting',
-      connectionId: conn.id,
-      viewMode: 'terminal',
-    });
-
-    try {
-      // 后端 SessionManager::resolve_ssh_auth 从 SecretStore 解析凭据
-      const sessionId = await api.sshConnect(conn);
-      removeSession(tempId);
-      addSession(sessionId, {
-        id: sessionId,
-        name: conn.name,
-        protocol: 'ssh',
-        state: 'connected',
-        connectionId: conn.id,
-        viewMode: 'terminal',
-      });
-      await updateConnection({ ...conn, updated_at: Date.now() }).catch(() => {});
-    } catch (err) {
-      removeSession(tempId);
-      showToast({ type: 'error', message: `连接 ${conn.name} 失败: ${err}` });
-    }
+    await openConnectionSession(conn);
   }
 
   const actions: QuickAction[] = [

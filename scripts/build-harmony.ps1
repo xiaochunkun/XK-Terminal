@@ -2,7 +2,7 @@
 # 用法: .\scripts\build-harmony.ps1 [-Release]
 # 前提:
 #   1. 安装 DevEco Studio，确保 OHOS SDK 已下载
-#   2. 更新 .cargo/config.toml 中 OHOS NDK 路径
+#   2. 设置 OHOS_SDK_HOME 指向 native SDK 根目录
 #   3. rustup target add aarch64-unknown-linux-ohos
 
 param(
@@ -19,16 +19,25 @@ $BuildFlag = if ($Release) { "--release" } else { $null }
 $BuildProfile = if ($Release) { "release" } else { "debug" }
 
 # 检查 OHOS SDK
-$OhosSdkNative = "C:\Users\12408\AppData\Local\OpenHarmony\Sdk\12\native"
+if (-not $env:OHOS_SDK_HOME) {
+    Write-Error "OHOS_SDK_HOME not set. Example: C:\Users\<you>\AppData\Local\OpenHarmony\Sdk\12\native"
+    exit 1
+}
+
+$OhosSdkNative = $env:OHOS_SDK_HOME
 if (-not (Test-Path "$OhosSdkNative\llvm\bin\clang.exe")) {
     Write-Error @"
 OHOS SDK not found at: $OhosSdkNative
-Please install DevEco Studio and download OHOS SDK, then update the path in:
-  - .cargo/config.toml (linker, sysroot, CC, AR)
-  - This script (\$OhosSdkNative variable)
+Please install DevEco Studio, download OHOS SDK, and set OHOS_SDK_HOME to the native SDK path.
 "@
     exit 1
 }
+
+$env:PATH = "$OhosSdkNative\llvm\bin;$env:PATH"
+$env:CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER = "$OhosSdkNative\llvm\bin\clang.exe"
+$env:CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_RUSTFLAGS = "-C link-arg=--target=aarch64-linux-ohos -C link-arg=--sysroot=$OhosSdkNative\sysroot"
+$env:CC_aarch64_unknown_linux_ohos = "$OhosSdkNative\llvm\bin\clang.exe"
+$env:AR_aarch64_unknown_linux_ohos = "$OhosSdkNative\llvm\bin\llvm-ar.exe"
 
 Write-Host "=== Building xk-napi for HarmonyOS NEXT ===" -ForegroundColor Cyan
 

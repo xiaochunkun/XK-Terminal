@@ -69,13 +69,6 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 repo.manager.saveConnection(conn, password)
-                // 如果有密码，通过 SecretStore 保存
-                if (!password.isNullOrEmpty()) {
-                    val store = top.mcplugin.terminal.bridge.AndroidSecretStore(
-                        getApplication()
-                    )
-                    store.set("${conn.id}_pwd", password)
-                }
                 refresh()
             } catch (e: Exception) {
                 _error.value = e.message

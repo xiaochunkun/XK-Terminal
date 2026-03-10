@@ -11,6 +11,7 @@ import top.mcplugin.terminal.emulator.TerminalEmulator
 import top.mcplugin.terminal.uniffi.MobileAuthMethod
 import top.mcplugin.terminal.uniffi.MobileConnectionConfig
 import top.mcplugin.terminal.uniffi.MobileProtocol
+import top.mcplugin.terminal.uniffi.MobileSavedConnection
 
 /**
  * 单个终端标签页的状态
@@ -36,6 +37,9 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     private val _activeTabIndex = MutableStateFlow(-1)
     val activeTabIndex: StateFlow<Int> = _activeTabIndex.asStateFlow()
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
 
     val activeTab: TerminalTab?
         get() {
@@ -77,25 +81,35 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
                     name = name,
                     protocol = MobileProtocol.SSH,
                     host = host,
-                    port = port.toUShort(),
+                    port = requireValidPort(port),
                     username = username,
                     auth = MobileAuthMethod.Password(password),
                     useTls = false,
                 )
                 val sessionId = repo.connect(config)
-                val emulator = TerminalEmulator(24, 80)
-                val tab = TerminalTab(
-                    sessionId = sessionId,
-                    title = name.ifEmpty { "$host:$port" },
-                    emulator = emulator,
-                )
-                _tabs.value = _tabs.value + tab
-                _activeTabIndex.value = _tabs.value.size - 1
+                openTab(sessionId, name.ifEmpty { "$host:$port" })
+                _error.value = null
             } catch (e: Exception) {
-                // TODO: 暴露错误到 UI
-                e.printStackTrace()
+                _error.value = e.message ?: "连接失败"
             }
         }
+    }
+
+    /** 使用保存的连接打开终端标签页 */
+    fun connectSaved(conn: MobileSavedConnection) {
+        viewModelScope.launch {
+            try {
+                val sessionId = repo.connectSaved(conn.id)
+                openTab(sessionId, conn.name.ifEmpty { "${conn.host}:${conn.port}" })
+                _error.value = null
+            } catch (e: Exception) {
+                _error.value = e.message ?: "连接失败"
+            }
+        }
+    }
+
+    fun clearError() {
+        _error.value = null
     }
 
     /** 向当前活跃终端写入数据（键盘输入） */
@@ -112,11 +126,12 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     /** 调整终端大小 */
     fun resizeSession(sessionId: String, cols: Int, rows: Int) {
+        if (cols !in 1..65535 || rows !in 1..65535) return
         viewModelScope.launch {
             try {
                 repo.resize(sessionId, cols, rows)
             } catch (e: Exception) {
-                e.printStackTrace()
+                _error.value = e.message ?: "调整终端大小失败"
             }
         }
     }
@@ -145,6 +160,22 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
             list.isEmpty() -> _activeTabIndex.value = -1
             index <= current -> _activeTabIndex.value = (current - 1).coerceAtLeast(0)
         }
+    }
+
+    private fun openTab(sessionId: String, title: String) {
+        val emulator = TerminalEmulator(24, 80)
+        val tab = TerminalTab(
+            sessionId = sessionId,
+            title = title,
+            emulator = emulator,
+        )
+        _tabs.value = _tabs.value + tab
+        _activeTabIndex.value = _tabs.value.size - 1
+    }
+
+    private fun requireValidPort(port: Int): UShort {
+        require(port in 1..65535) { "端口必须在 1-65535 之间" }
+        return port.toUShort()
     }
 
     private fun findTab(sessionId: String): TerminalTab? =

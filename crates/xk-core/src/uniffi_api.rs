@@ -289,19 +289,24 @@ impl MobileSessionManager {
     pub fn save_connection(&self, conn: MobileSavedConnection, password: Option<String>) -> Result<(), MobileError> {
         let mgr = self.runtime.block_on(self.inner.lock());
         let now = chrono::Utc::now().timestamp();
+        let existing = mgr
+            .storage()
+            .load_connections()
+            .map_err(MobileError::from)?
+            .into_iter()
+            .find(|saved| saved.id == conn.id);
 
-        // 如果有密码，存入 SecretStore
-        let auth_ref = if let Some(pwd) = &password {
+        let auth_ref = if let Some(pwd) = password.as_ref().filter(|pwd| !pwd.is_empty()) {
             let key = format!("{}_pwd", conn.id);
-            self.runtime.block_on(async {
-                // SecretStore 是同步的，直接调用
-            });
-            // 通过 storage 的 secret store 保存
-            // 实际上密码通过 MobileSecretStore callback 由 Kotlin 管理
-            // 这里只记录 auth_ref key
+            mgr.secrets()
+                .set(key.clone(), pwd.clone())
+                .map_err(MobileError::from)?;
             key
         } else {
-            String::new()
+            existing
+                .as_ref()
+                .map(|saved| saved.auth_ref.clone())
+                .unwrap_or_default()
         };
 
         let internal = xk_protocol::ConnectionConfig {
@@ -318,7 +323,7 @@ impl MobileSessionManager {
             tunnels: Vec::new(),
             forward_agent: false,
             use_tls: false,
-            created_at: now,
+            created_at: existing.as_ref().map(|saved| saved.created_at).unwrap_or(now),
             updated_at: now,
         };
 
@@ -328,6 +333,19 @@ impl MobileSessionManager {
     /// 删除连接
     pub fn delete_connection(&self, id: String) -> Result<(), MobileError> {
         let mgr = self.runtime.block_on(self.inner.lock());
+        let existing = mgr
+            .storage()
+            .load_connections()
+            .map_err(MobileError::from)?
+            .into_iter()
+            .find(|saved| saved.id == id);
+        if let Some(saved) = existing {
+            if !saved.auth_ref.is_empty() {
+                mgr.secrets()
+                    .delete(saved.auth_ref)
+                    .map_err(MobileError::from)?;
+            }
+        }
         mgr.storage().delete_connection(&id).map_err(MobileError::from)
     }
 

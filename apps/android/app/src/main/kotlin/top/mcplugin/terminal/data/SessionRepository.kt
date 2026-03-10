@@ -55,11 +55,17 @@ class SessionRepository private constructor(context: Context) {
         return manager.connect(config)
     }
 
+    suspend fun connectSaved(connectionId: String, password: String = ""): String {
+        return manager.connectSaved(connectionId, password)
+    }
+
     suspend fun write(sessionId: String, data: ByteArray) {
         manager.write(sessionId, data)
     }
 
     suspend fun resize(sessionId: String, cols: Int, rows: Int) {
+        require(cols in 1..65535) { "终端列数必须在 1-65535 之间" }
+        require(rows in 1..65535) { "终端行数必须在 1-65535 之间" }
         manager.resize(sessionId, cols.toUShort(), rows.toUShort())
     }
 

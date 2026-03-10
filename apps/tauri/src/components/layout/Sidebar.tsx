@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUiStore } from '../../stores/uiStore';
-import { useSessionStore } from '../../stores/sessionStore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useToastStore } from '../../stores/toastStore';
-import { api, type ConnectionConfig } from '../../lib/tauri';
+import { type ConnectionConfig } from '../../lib/tauri';
+import { openConnectionSession, openLocalTerminal } from '../../lib/sessionActions';
 import { IconPlus, IconFolderPlus } from '../../lib/icons';
 import ConnectionForm from '../connection/ConnectionForm';
 import ConnectionList from '../connection/ConnectionList';
@@ -124,28 +124,10 @@ function SidebarContent({ panel }: { panel: string }) {
 }
 
 function TerminalPanel() {
-  const addSession = useSessionStore((s) => s.addSession);
-  const showToast = useToastStore((s) => s.show);
-
-  async function handleNewLocalTerminal() {
-    try {
-      const sessionId = await api.localConnect();
-      addSession(sessionId, {
-        id: sessionId,
-        name: '本地终端',
-        protocol: 'local',
-        state: 'connected',
-        viewMode: 'terminal',
-      });
-    } catch (err) {
-      showToast({ type: 'error', message: `创建终端失败: ${err}` });
-    }
-  }
-
   return (
     <div className="space-y-2">
       <button
-        onClick={handleNewLocalTerminal}
+        onClick={() => { void openLocalTerminal(); }}
         className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm
           bg-bg-hover/50 hover:bg-bg-hover text-text2 hover:text-text
           transition-colors duration-fast"
@@ -160,92 +142,11 @@ function TerminalPanel() {
 function ConnectionPanel() {
   const [showForm, setShowForm] = useState(false);
   const [editingConn, setEditingConn] = useState<ConnectionConfig | null>(null);
-  const [connectingIds, setConnectingIds] = useState<Set<string>>(new Set());
-  const { removeConnection, updateConnection, addGroup } = useConnectionStore();
-  const { addSession, removeSession, sessions } = useSessionStore();
+  const { removeConnection, addGroup } = useConnectionStore();
   const showToast = useToastStore((s) => s.show);
 
   async function handleConnect(conn: ConnectionConfig) {
-    // RDP / VNC → 启动外部程序，不创建标签页
-    if (conn.protocol === 'rdp') {
-      try {
-        await api.rdpLaunch(conn);
-        showToast({ type: 'success', message: `RDP 已启动: ${conn.name}` });
-        await updateConnection({ ...conn, updated_at: Date.now() }).catch(() => {});
-      } catch (err) {
-        showToast({ type: 'error', message: `启动 RDP 失败: ${err}` });
-      }
-      return;
-    }
-    if (conn.protocol === 'vnc') {
-      try {
-        await api.vncLaunch(conn);
-        showToast({ type: 'success', message: `VNC 已启动: ${conn.name}` });
-        await updateConnection({ ...conn, updated_at: Date.now() }).catch(() => {});
-      } catch (err) {
-        showToast({ type: 'error', message: `启动 VNC 失败: ${err}` });
-      }
-      return;
-    }
-
-    // 防抖：如果该连接正在连接中，忽略
-    if (connectingIds.has(conn.id)) return;
-
-    // 如果该连接已有活跃会话，切换到该标签页
-    const existingSession = Object.values(sessions).find(
-      (s) => s.connectionId === conn.id && (s.state === 'connecting' || s.state === 'connected'),
-    );
-    if (existingSession) {
-      useSessionStore.getState().setActiveSession(existingSession.id);
-      return;
-    }
-
-    // 创建 "connecting" 占位标签页
-    const isFtp = conn.protocol === 'ftp';
-    const viewMode = isFtp ? 'sftp' as const : 'terminal' as const;
-    const tempId = crypto.randomUUID();
-    setConnectingIds((prev) => new Set(prev).add(conn.id));
-    addSession(tempId, {
-      id: tempId,
-      name: conn.name,
-      protocol: conn.protocol,
-      state: 'connecting',
-      connectionId: conn.id,
-      viewMode,
-    });
-
-    try {
-      // 根据协议分发到不同的后端命令
-      let sessionId: string;
-      if (isFtp) {
-        sessionId = await api.ftpConnect(conn);
-      } else if (conn.protocol === 'telnet') {
-        sessionId = await api.telnetConnect(conn);
-      } else {
-        sessionId = await api.sshConnect(conn);
-      }
-      // 替换临时 ID 为真实 sessionId
-      removeSession(tempId);
-      addSession(sessionId, {
-        id: sessionId,
-        name: conn.name,
-        protocol: conn.protocol,
-        state: 'connected',
-        connectionId: conn.id,
-        viewMode,
-      });
-      // 更新 updated_at 以刷新最近连接
-      await updateConnection({ ...conn, updated_at: Date.now() }).catch(() => {});
-    } catch (err) {
-      removeSession(tempId);
-      showToast({ type: 'error', message: `连接 ${conn.name} 失败: ${err}` });
-    } finally {
-      setConnectingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(conn.id);
-        return next;
-      });
-    }
+    await openConnectionSession(conn);
   }
 
   function handleEdit(conn: ConnectionConfig) {

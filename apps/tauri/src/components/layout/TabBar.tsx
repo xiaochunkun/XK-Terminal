@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import { useSessionStore } from '../../stores/sessionStore';
+import { useToastStore } from '../../stores/toastStore';
 import { api } from '../../lib/tauri';
 import {
   IconClose,
@@ -33,7 +34,9 @@ export default function TabBar() {
     activeSessionId,
     broadcastMode,
     setActiveSession,
+    addSession,
     removeSession,
+    updateSession,
     reorderTabs,
     toggleBroadcast,
     closeOtherSessions,
@@ -43,6 +46,7 @@ export default function TabBar() {
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const dragSrcId = useRef<string | null>(null);
+  const showToast = useToastStore((s) => s.show);
 
   const handleClose = useCallback(
     (id: string) => {
@@ -66,6 +70,53 @@ export default function TabBar() {
       for (const id of closed) api.sessionDisconnect(id).catch(() => {});
     },
     [closeRightSessions],
+  );
+
+  const handleReconnect = useCallback(
+    async (id: string) => {
+      const info = sessions[id];
+      if (!info?.connectionId) {
+        showToast({ type: 'error', message: '未找到对应的保存连接，无法重连' });
+        return;
+      }
+
+      try {
+        updateSession(id, { state: 'connecting' });
+        const conn = (await api.getConnections()).find((item) => item.id === info.connectionId);
+        if (!conn) {
+          throw new Error(`连接配置不存在: ${info.connectionId}`);
+        }
+
+        let sessionId: string;
+        if (conn.protocol === 'ftp') {
+          sessionId = await api.ftpConnect(conn);
+        } else if (conn.protocol === 'telnet') {
+          sessionId = await api.telnetConnect(conn);
+        } else if (conn.protocol === 'ssh') {
+          sessionId = await api.sshConnect(conn);
+        } else {
+          throw new Error(`当前协议不支持重连: ${conn.protocol}`);
+        }
+
+        const targetIndex = tabOrder.indexOf(id);
+        addSession(sessionId, {
+          id: sessionId,
+          name: conn.name,
+          protocol: conn.protocol,
+          state: 'connected',
+          connectionId: conn.id,
+          viewMode: conn.protocol === 'ftp' ? 'sftp' : 'terminal',
+        });
+        if (targetIndex >= 0) {
+          reorderTabs(sessionId, targetIndex);
+        }
+        removeSession(id);
+      } catch (err) {
+        updateSession(id, { state: 'error' });
+        showToast({ type: 'error', message: `重新连接失败: ${err}` });
+      }
+    },
+    [addSession, removeSession, reorderTabs, sessions, showToast, tabOrder, updateSession],
   );
 
   const handleContextMenu = useCallback(
@@ -119,9 +170,11 @@ export default function TabBar() {
         const idx = tabOrder.indexOf(ctxMenu.id);
         const hasRight = idx < tabOrder.length - 1;
         const hasOthers = tabOrder.length > 1;
-        const isSSHDisconnected =
-          info?.protocol === 'ssh' &&
-          (info?.state === 'disconnected' || info?.state === 'error');
+        const canReconnect =
+          !!info &&
+          !!info.connectionId &&
+          ['ssh', 'telnet', 'ftp'].includes(info.protocol) &&
+          (info.state === 'disconnected' || info.state === 'error');
 
         return [
           {
@@ -149,14 +202,13 @@ export default function TabBar() {
               if (info) navigator.clipboard.writeText(info.name).catch(() => {});
             },
           },
-          ...(isSSHDisconnected
+          ...(canReconnect
             ? [
                 {
                   label: '重新连接',
                   icon: IconRefresh,
                   onClick: () => {
-                    // TODO: reconnect via connectionId
-                    handleClose(ctxMenu.id);
+                    void handleReconnect(ctxMenu.id);
                   },
                 },
               ]

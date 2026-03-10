@@ -35,5 +35,17 @@ export default defineConfig({
         : 'safari13',
     minify: !process.env.TAURI_ENV_DEBUG ? 'esbuild' : false,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('monaco-editor')) return 'vendor-monaco';
+          if (id.includes('xterm')) return 'vendor-terminal';
+          if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
+          if (id.includes('@tauri-apps')) return 'vendor-tauri';
+          if (id.includes('react') || id.includes('scheduler')) return 'vendor-react';
+        },
+      },
+    },
   },
 });
