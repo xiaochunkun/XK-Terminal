@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useConnectionStore } from '../../stores/connectionStore';
+import { useUiStore } from '../../stores/uiStore';
 import { type ConnectionConfig } from '../../lib/tauri';
 import { openConnectionSession, openLocalTerminal } from '../../lib/sessionActions';
 import {
@@ -58,6 +59,7 @@ function relativeTime(ts: number): string {
 
 export default function WelcomePage() {
   const getRecentConnections = useConnectionStore((s) => s.getRecentConnections);
+  const togglePanel = useUiStore((s) => s.togglePanel);
   const [showForm, setShowForm] = useState(false);
 
   const recentConnections = useMemo(() => getRecentConnections(5), [getRecentConnections]);
@@ -90,16 +92,18 @@ export default function WelcomePage() {
     {
       icon: IconFolder,
       label: 'SFTP 文件管理',
-      desc: 'M3 里程碑实现',
+      desc: '浏览远程文件系统',
       color: 'var(--warning)',
-      enabled: false,
+      enabled: true,
+      onClick: () => setShowForm(true),
     },
     {
       icon: IconBrain,
       label: 'AI 助手',
-      desc: 'M4 里程碑实现',
+      desc: '智能运维助手',
       color: 'var(--purple)',
-      enabled: false,
+      enabled: true,
+      onClick: () => togglePanel('ai'),
     },
   ];
 
