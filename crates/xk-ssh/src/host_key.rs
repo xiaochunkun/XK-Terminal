@@ -14,11 +14,16 @@ use russh::client;
 use russh::keys::ssh_key::PublicKey;
 use russh::client::DisconnectReason;
 use russh::ChannelId;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tracing::{debug, info, warn};
 
 use xk_protocol::{SessionEvent, SessionId, SessionState};
 use xk_storage::{lookup_host_key, add_host_key, HostKeyLookup};
+
+/// PTY channel ID 尚未设置时的哨兵值
+pub const PTY_CHANNEL_UNSET: u32 = u32::MAX;
 
 /// 等待前端主机密钥确认响应的共享 Map
 pub type HostKeyPendingMap = Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>;
@@ -50,6 +55,8 @@ pub struct SshClientHandler {
     pub host_key_pending: Option<HostKeyPendingMap>,
     /// RemoteForward 映射（与 TunnelManager 共享）
     pub remote_forwards: RemoteForwardMap,
+    /// PTY/Shell channel ID（用于过滤非终端数据，如 SFTP）
+    pub pty_channel_id: Arc<AtomicU32>,
 }
 
 #[async_trait]
@@ -125,39 +132,44 @@ impl client::Handler for SshClientHandler {
         }
     }
 
-    /// 通道收到数据
+    /// 通道收到数据（仅转发 PTY channel 的数据，忽略 SFTP / exec 等其他 channel）
     async fn data(
         &mut self,
-        _channel: ChannelId,
+        channel: ChannelId,
         data: &[u8],
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
-        let _ = self
-            .event_tx
-            .send(SessionEvent::Data(
-                self.session_id.clone(),
-                data.to_vec(),
-            ))
-            .await;
+        let pty_id = self.pty_channel_id.load(Ordering::Relaxed);
+        if pty_id == PTY_CHANNEL_UNSET || u32::from(channel) == pty_id {
+            let _ = self
+                .event_tx
+                .send(SessionEvent::Data(
+                    self.session_id.clone(),
+                    data.to_vec(),
+                ))
+                .await;
+        }
         Ok(())
     }
 
-    /// 通道收到扩展数据（stderr）
+    /// 通道收到扩展数据（stderr，仅 PTY channel）
     async fn extended_data(
         &mut self,
-        _channel: ChannelId,
+        channel: ChannelId,
         _ext: u32,
         data: &[u8],
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
-        // stderr 也作为终端输出发送
-        let _ = self
-            .event_tx
-            .send(SessionEvent::Data(
-                self.session_id.clone(),
-                data.to_vec(),
-            ))
-            .await;
+        let pty_id = self.pty_channel_id.load(Ordering::Relaxed);
+        if pty_id == PTY_CHANNEL_UNSET || u32::from(channel) == pty_id {
+            let _ = self
+                .event_tx
+                .send(SessionEvent::Data(
+                    self.session_id.clone(),
+                    data.to_vec(),
+                ))
+                .await;
+        }
         Ok(())
     }
 

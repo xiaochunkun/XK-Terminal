@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import { useSftpStore, type SortField } from '../../stores/sftpStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 import type { FileEntry } from '../../lib/tauri';
 import {
   IconFolder,
@@ -94,6 +95,12 @@ export default function FileList({
   const { selectItem, selectAll, setSort, navigate } = useSftpStore();
 
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
+
+  const fontSz = useSettingsStore((s) => s.settings.font_size);
+  const scale = (fontSz || 14) / 14;
+  const rowH = Math.round(28 * scale);
+  const iconSz = Math.round(14 * scale);
+  const smIconSz = Math.round(10 * scale);
 
   const entries = browser?.entries ?? [];
   const selectedPaths = browser?.selectedPaths ?? new Set<string>();
@@ -234,15 +241,15 @@ export default function FileList({
   const SortArrow = ({ field }: { field: SortField }) => {
     if (field !== sortField) return null;
     return sortAsc
-      ? <IconChevronUp size={10} className="inline ml-0.5" />
-      : <IconChevronDown size={10} className="inline ml-0.5" />;
+      ? <IconChevronUp size={smIconSz} className="inline ml-0.5" />
+      : <IconChevronDown size={smIconSz} className="inline ml-0.5" />;
   };
 
   // 空或加载状态
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center text-text3">
-        <IconLoader size={18} className="animate-spin mr-2" />
+        <IconLoader size={Math.round(18 * scale)} className="animate-spin mr-2" />
         <span className="text-xs">加载中...</span>
       </div>
     );
@@ -264,7 +271,7 @@ export default function FileList({
         onKeyDown={handleKeyDown}
       >
         {/* 表头 */}
-        <div className="sticky top-0 z-10 flex items-center h-7 bg-bg-surface border-b border-border text-xs text-text3 select-none">
+        <div className="sticky top-0 z-10 flex items-center bg-bg-surface border-b border-border text-xs text-text3 select-none" style={{ height: rowH }}>
           <button
             onClick={() => handleSort('name')}
             className="flex-1 min-w-0 px-2 text-left hover:text-text transition-colors"
@@ -296,7 +303,8 @@ export default function FileList({
               onClick={(e) => handleClick(e, entry)}
               onDoubleClick={() => handleDoubleClick(entry)}
               onContextMenu={(e) => handleContextMenu(e, entry)}
-              className={`flex items-center h-7 text-xs cursor-default transition-colors
+              style={{ height: rowH }}
+              className={`flex items-center text-xs cursor-default transition-colors
                 ${selected
                   ? 'bg-primary/15 text-text'
                   : 'text-text2 hover:bg-bg-hover'
@@ -304,12 +312,12 @@ export default function FileList({
             >
               <div className="flex-1 min-w-0 flex items-center gap-1.5 px-2 truncate">
                 <FileIcon
-                  size={14}
+                  size={iconSz}
                   className={`shrink-0 ${entry.is_dir ? 'text-primary' : 'text-text3'}`}
                 />
                 <span className="truncate">{entry.name}</span>
                 {entry.is_symlink && (
-                  <span className="text-text3 text-[10px] shrink-0" title={entry.link_target ?? ''}>→ {entry.link_target ?? '?'}</span>
+                  <span className="text-text3 shrink-0" style={{ fontSize: Math.round(10 * scale) }} title={entry.link_target ?? ''}>→ {entry.link_target ?? '?'}</span>
                 )}
               </div>
               <div className="w-24 shrink-0 px-2 text-right text-text3 tabular-nums">

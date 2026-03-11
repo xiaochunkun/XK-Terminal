@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useState } from 'react';
+import { useEffect, useCallback, useState, useRef } from 'react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { api, pickUploadFiles, pickDownloadPath, type FileEntry } from '../../lib/tauri';
@@ -12,6 +12,7 @@ import TransferDialog from './TransferDialog';
 import CompressDialog from './CompressDialog';
 import ChmodDialog from './ChmodDialog';
 import TransferProgressBar from './TransferProgressBar';
+import UploadConflictDialog, { type ConflictAction, type ConflictRequest } from './UploadConflictDialog';
 import { IconLoader, IconUpload } from '../../lib/icons';
 
 interface FileExplorerProps {
@@ -30,6 +31,100 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
   const [transferTarget, setTransferTarget] = useState<{ path: string; name: string } | null>(null);
   const [compressPaths, setCompressPaths] = useState<string[] | null>(null);
   const [chmodTarget, setChmodTarget] = useState<{ path: string; mode: string | null } | null>(null);
+  const [conflictReq, setConflictReq] = useState<ConflictRequest | null>(null);
+  const [conflictRemaining, setConflictRemaining] = useState(0);
+  const applyAllRef = useRef<ConflictAction | null>(null);
+
+  // 用 ref 保持最新的 currentPath，避免闭包捕获旧值
+  const currentPathRef = useRef(browser?.currentPath ?? '/');
+  useEffect(() => {
+    currentPathRef.current = browser?.currentPath ?? '/';
+  }, [browser?.currentPath]);
+
+  // “解决冲突”工具：弹出对话框并等待用户选择
+  const resolveConflict = useCallback(
+    (fileName: string, existingNames: Set<string>, remaining: number): Promise<{ action: ConflictAction; newName?: string }> => {
+      // 如果用户已勾选“应用到全部”，直接返回
+      const saved = applyAllRef.current;
+      if (saved) return Promise.resolve({ action: saved });
+
+      return new Promise((resolve) => {
+        setConflictRemaining(remaining);
+        setConflictReq({
+          fileName,
+          existingNames,
+          resolve: (action, newName) => {
+            setConflictReq(null);
+            resolve({ action, newName });
+          },
+        });
+      });
+    },
+    [],
+  );
+
+  /** 批量上传文件（拖拽和对话框上传共用） */
+  const uploadFiles = useCallback(
+    async (localPaths: string[]) => {
+      const currentPath = currentPathRef.current;
+      const entries = useSftpStore.getState().browsers[sessionId]?.entries ?? [];
+      const existingNames = new Set(entries.map((e) => e.name));
+
+      let successCount = 0;
+      let errorCount = 0;
+      let lastError = '';
+      applyAllRef.current = null;
+
+      // 预扫描冲突文件数量
+      const fileNames = localPaths.map((p) => p.replace(/^\\\\\?\\/, '').split(/[\\/]/).pop() ?? 'file');
+      const conflictIndices = fileNames
+        .map((name, i) => existingNames.has(name) ? i : -1)
+        .filter((i) => i >= 0);
+      let conflictsLeft = conflictIndices.length;
+
+      for (let i = 0; i < localPaths.length; i++) {
+        const normalizedPath = localPaths[i].replace(/^\\\\\?\\/, '');
+        let fileName = fileNames[i];
+        let remotePath = currentPath === '/' ? `/${fileName}` : `${currentPath}/${fileName}`;
+
+        // 检查是否冲突
+        if (existingNames.has(fileName)) {
+          conflictsLeft--;
+          const { action, newName } = await resolveConflict(fileName, existingNames, conflictsLeft);
+          if (action === 'skip') continue;
+          if (action === 'rename' && newName) {
+            fileName = newName;
+            remotePath = currentPath === '/' ? `/${fileName}` : `${currentPath}/${fileName}`;
+            existingNames.add(fileName); // 防止后续文件再次重名到同一名称
+          }
+        }
+
+        try {
+          await api.fileUpload(sessionId, normalizedPath, remotePath);
+          successCount++;
+          existingNames.add(fileName);
+        } catch (fileErr) {
+          // 可能是目录，回退尝试目录上传
+          try {
+            await api.fileUploadDir(sessionId, normalizedPath, remotePath);
+            successCount++;
+          } catch {
+            errorCount++;
+            lastError = fileErr instanceof Error ? fileErr.message : String(fileErr);
+          }
+        }
+      }
+
+      if (successCount > 0) {
+        showToast({ type: 'success', message: `已上传 ${successCount} 个文件` });
+      }
+      if (errorCount > 0) {
+        showToast({ type: 'error', message: `${errorCount} 个文件上传失败${lastError ? ': ' + lastError : ''}` });
+      }
+      await refresh(sessionId);
+    },
+    [sessionId, resolveConflict, refresh, showToast],
+  );
 
   // 拖拽上传：监听 Tauri WebView drag-drop 事件
   useEffect(() => {
@@ -43,40 +138,15 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
       if (type === 'enter' || type === 'over') {
         if (dragLeaveTimer) { clearTimeout(dragLeaveTimer); dragLeaveTimer = null; }
         setDragOver(true);
-        // 'over' 持续触发，设置短超时检测离开
         dragLeaveTimer = setTimeout(() => setDragOver(false), 200);
       }
 
       if (type === 'drop') {
         if (dragLeaveTimer) { clearTimeout(dragLeaveTimer); dragLeaveTimer = null; }
         setDragOver(false);
-        const paths = event.payload.paths;
-        if (paths.length === 0) return;
-
-        const currentPath = browser.currentPath;
-        let successCount = 0;
-        let errorCount = 0;
-
-        for (const localPath of paths) {
-          const fileName = localPath.split(/[\\/]/).pop() ?? 'file';
-          const remotePath = currentPath === '/'
-            ? `/${fileName}`
-            : `${currentPath}/${fileName}`;
-          try {
-            await api.fileUpload(sessionId, localPath, remotePath);
-            successCount++;
-          } catch {
-            errorCount++;
-          }
-        }
-
-        if (successCount > 0) {
-          showToast({ type: 'success', message: `已上传 ${successCount} 个文件` });
-        }
-        if (errorCount > 0) {
-          showToast({ type: 'error', message: `${errorCount} 个文件上传失败` });
-        }
-        await refresh(sessionId);
+        const paths = (event.payload as { paths?: string[] }).paths;
+        if (!paths || paths.length === 0) return;
+        await uploadFiles(paths);
       }
     });
 
@@ -84,7 +154,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
       if (dragLeaveTimer) clearTimeout(dragLeaveTimer);
       unlisten.then((fn) => fn());
     };
-  }, [sessionId, browser?.currentPath, refresh, showToast]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessionId, browser, uploadFiles]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 初始化 SFTP + 加载根目录
   useEffect(() => {
@@ -221,32 +291,8 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
   const handleUpload = useCallback(async () => {
     const files = await pickUploadFiles();
     if (!files || files.length === 0) return;
-
-    let successCount = 0;
-    let errorCount = 0;
-    const currentPath = browser?.currentPath ?? '/';
-
-    for (const localPath of files) {
-      const fileName = localPath.split(/[\\/]/).pop() ?? 'file';
-      const remotePath = currentPath === '/'
-        ? `/${fileName}`
-        : `${currentPath}/${fileName}`;
-      try {
-        await api.fileUpload(sessionId, localPath, remotePath);
-        successCount++;
-      } catch {
-        errorCount++;
-      }
-    }
-
-    if (successCount > 0) {
-      showToast({ type: 'success', message: `已上传 ${successCount} 个文件` });
-    }
-    if (errorCount > 0) {
-      showToast({ type: 'error', message: `${errorCount} 个文件上传失败` });
-    }
-    await refresh(sessionId);
-  }, [sessionId, browser?.currentPath, refresh, showToast]);
+    await uploadFiles(files);
+  }, [uploadFiles]);
 
   const handleDecompress = useCallback(async (entry: FileEntry) => {
     const dir = browser?.currentPath ?? '/';
@@ -377,6 +423,15 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
           srcPath={transferTarget.path}
           srcFileName={transferTarget.name}
           onClose={() => setTransferTarget(null)}
+        />
+      )}
+
+      {/* 上传冲突对话框 */}
+      {conflictReq && (
+        <UploadConflictDialog
+          conflict={conflictReq}
+          remaining={conflictRemaining}
+          onApplyAll={(action) => { applyAllRef.current = action; }}
         />
       )}
     </div>

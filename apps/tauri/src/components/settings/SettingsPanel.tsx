@@ -13,6 +13,8 @@ export default function SettingsPanel() {
   const updateAiConfig = useSettingsStore((s) => s.updateAiConfig);
   const saveApiKey = useSettingsStore((s) => s.saveApiKey);
 
+  const fontSize = useSettingsStore((s) => s.settings.font_size);
+  const updateFontSize = useSettingsStore((s) => s.updateFontSize);
   const showToast = useToastStore((s) => s.show);
 
   // Local form state
@@ -46,6 +48,10 @@ export default function SettingsPanel() {
       setKey(apiKey);
     }
   }, [apiKey]);
+
+  const handleFontSizeChange = useCallback((size: number) => {
+    updateFontSize(size);
+  }, [updateFontSize]);
 
   const markDirty = useCallback(() => {
     setDirty(true);
@@ -241,6 +247,58 @@ export default function SettingsPanel() {
               保存设置
             </button>
           </div>
+        </div>
+      </section>
+
+      {/* ── 终端设置 ── */}
+      <section>
+        <h3 className="text-xs font-semibold text-text2 uppercase tracking-wider px-3 py-2 bg-bg-hover/30">
+          外观
+        </h3>
+        <div className="space-y-3 px-3 pt-3">
+          <FieldGroup label={`字体大小: ${fontSize}px`}>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => handleFontSizeChange(fontSize - 1)}
+                disabled={fontSize <= 10}
+                className="w-7 h-7 rounded-md text-sm font-bold
+                  bg-bg-hover hover:bg-bg-hover/80 text-text2 hover:text-text
+                  border border-border transition-colors
+                  disabled:opacity-40 disabled:cursor-not-allowed
+                  flex items-center justify-center"
+              >
+                −
+              </button>
+              <input
+                type="range"
+                value={fontSize}
+                onChange={(e) => handleFontSizeChange(parseInt(e.target.value, 10))}
+                min={10}
+                max={32}
+                step={1}
+                className="flex-1 accent-primary h-1.5 bg-bg-hover rounded-full appearance-none
+                  cursor-pointer [&::-webkit-slider-thumb]:appearance-none
+                  [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:h-3.5
+                  [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary
+                  [&::-webkit-slider-thumb]:shadow-sm"
+              />
+              <button
+                onClick={() => handleFontSizeChange(fontSize + 1)}
+                disabled={fontSize >= 32}
+                className="w-7 h-7 rounded-md text-sm font-bold
+                  bg-bg-hover hover:bg-bg-hover/80 text-text2 hover:text-text
+                  border border-border transition-colors
+                  disabled:opacity-40 disabled:cursor-not-allowed
+                  flex items-center justify-center"
+              >
+                +
+              </button>
+            </div>
+            <div className="flex justify-between text-[10px] text-text3 mt-0.5">
+              <span>10px</span>
+              <span>32px</span>
+            </div>
+          </FieldGroup>
         </div>
       </section>
 

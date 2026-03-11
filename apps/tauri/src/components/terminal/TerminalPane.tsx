@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css';
 import { api } from '../../lib/tauri';
 import { useTerminal } from '../../hooks/useTerminal';
 import { useSessionStore } from '../../stores/sessionStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 
 // ---------------------------------------------------------------------------
 // Catppuccin Mocha xterm.js theme
@@ -52,6 +53,7 @@ export default function TerminalPane({ sessionId, active }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const fontSize = useSettingsStore((s) => s.settings.font_size);
 
   // 注册到全局终端注册表
   useTerminal(sessionId, termRef);
@@ -60,10 +62,11 @@ export default function TerminalPane({ sessionId, active }: TerminalPaneProps) {
   useEffect(() => {
     if (!containerRef.current) return;
 
+    const initialFontSize = useSettingsStore.getState().settings.font_size || 14;
     const term = new Terminal({
       theme: catppuccinTheme,
       fontFamily: "'Cascadia Code', Consolas, 'Courier New', monospace",
-      fontSize: 14,
+      fontSize: initialFontSize,
       lineHeight: 1.2,
       cursorBlink: true,
       cursorStyle: 'bar',
@@ -117,6 +120,19 @@ export default function TerminalPane({ sessionId, active }: TerminalPaneProps) {
       fitRef.current = null;
     };
   }, [sessionId]);
+
+  // 字体大小变化时动态更新
+  useEffect(() => {
+    const term = termRef.current;
+    const fit = fitRef.current;
+    if (!term || !fit) return;
+    term.options.fontSize = fontSize;
+    requestAnimationFrame(() => {
+      fit.fit();
+      const { cols, rows } = term;
+      api.sessionResize(sessionId, cols, rows).catch(console.error);
+    });
+  }, [fontSize, sessionId]);
 
   // 当标签页切换回来时重新 fit（容器大小可能变了）
   useEffect(() => {

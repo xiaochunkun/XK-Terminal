@@ -16,8 +16,10 @@ use xk_protocol::{
     SessionEvent, SessionId, SessionState, TerminalSession, XkError,
 };
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use crate::auth;
-use crate::host_key::{HostKeyPendingMap, RemoteForwardMap, SshClientHandler, new_remote_forward_map};
+use crate::host_key::{HostKeyPendingMap, RemoteForwardMap, SshClientHandler, new_remote_forward_map, PTY_CHANNEL_UNSET};
 
 /// SSH 客户端句柄包装（供外部按需初始化 SFTP / 端口转发）
 pub struct SshClientRef {
@@ -78,8 +80,12 @@ impl SshClientRef {
     }
 }
 
-/// SSH 连接超时（秒）
+/// TCP 连接超时（秒）
 const CONNECT_TIMEOUT_SECS: u64 = 15;
+
+/// SSH 握手超时（秒）— 包含主机密钥用户确认等待时间
+/// 必须 >= host_key.rs 中 request_user_confirmation 的 60s 超时
+const HANDSHAKE_TIMEOUT_SECS: u64 = 75;
 
 /// SSH 终端会话（工厂类型，实际会话生命周期由 Actor task 管理）
 pub struct SshSession;
@@ -113,6 +119,7 @@ impl SshSession {
         });
 
         let remote_fwd_map = new_remote_forward_map();
+        let pty_channel_id = Arc::new(AtomicU32::new(PTY_CHANNEL_UNSET));
         let handler = SshClientHandler {
             session_id: session_id.clone(),
             event_tx: event_tx.clone(),
@@ -121,6 +128,7 @@ impl SshSession {
             known_hosts_path: known_hosts_path.clone(),
             host_key_pending: host_key_pending.clone(),
             remote_forwards: remote_fwd_map.clone(),
+            pty_channel_id: Arc::clone(&pty_channel_id),
         };
 
         let (mut handle, jump_handle) = if let Some(ref jump) = config.jump_host {
@@ -156,10 +164,15 @@ impl SshSession {
                 }
             }
         } else {
-            // 直连
+            // 直连：可能需要主机密钥用户确认时使用更长的超时
+            let timeout_secs = if host_key_pending.is_some() {
+                HANDSHAKE_TIMEOUT_SECS
+            } else {
+                CONNECT_TIMEOUT_SECS
+            };
             let connect_fut = client::connect(ssh_config, (host.as_str(), port), handler);
             let h = match tokio::time::timeout(
-                std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS),
+                std::time::Duration::from_secs(timeout_secs),
                 connect_fut,
             )
             .await
@@ -230,7 +243,8 @@ impl SshSession {
                 reason: format!("open session channel: {e}"),
             })?;
 
-        let _channel_id = channel.id();
+        // 记录 PTY channel ID，使 handler 的 data 回调只转发该 channel 的数据
+        pty_channel_id.store(u32::from(channel.id()), Ordering::Relaxed);
 
         channel
             .request_pty(
@@ -322,6 +336,7 @@ impl SshSession {
             known_hosts_path: known_hosts_path.clone(),
             host_key_pending: host_key_pending.clone(),
             remote_forwards: remote_fwd_map.clone(),
+            pty_channel_id: Arc::new(AtomicU32::new(PTY_CHANNEL_UNSET)),
         };
 
         let (mut handle, jump_handle) = if let Some(ref jump) = config.jump_host {
@@ -336,9 +351,14 @@ impl SshSession {
                 Err(_) => return Err(XkError::ConnectionTimeout { host, port }),
             }
         } else {
+            let timeout_secs = if host_key_pending.is_some() {
+                HANDSHAKE_TIMEOUT_SECS
+            } else {
+                CONNECT_TIMEOUT_SECS
+            };
             let connect_fut = client::connect(ssh_config, (host.as_str(), port), handler);
             let h = match tokio::time::timeout(
-                std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS),
+                std::time::Duration::from_secs(timeout_secs),
                 connect_fut,
             )
             .await
@@ -419,6 +439,7 @@ async fn connect_via_jump_host(
         known_hosts_path: None,
         host_key_pending: None,
         remote_forwards: new_remote_forward_map(),
+        pty_channel_id: Arc::new(AtomicU32::new(PTY_CHANNEL_UNSET)),
     };
 
     let mut jump_handle = client::connect(

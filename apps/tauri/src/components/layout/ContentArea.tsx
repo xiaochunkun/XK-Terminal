@@ -95,10 +95,7 @@ export default function ContentArea() {
 
             {/* SFTP/文件视图（SSH + FTP） */}
             {showSftp && (
-              <div
-                className="flex-1 min-h-0"
-                style={{ display: showSftp ? 'flex' : 'none' }}
-              >
+              <div className="flex-1 min-h-0 flex flex-col">
                 {editing ? (
                   <FileEditor
                     sessionId={id}

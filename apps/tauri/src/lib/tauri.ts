@@ -158,6 +158,7 @@ export interface ServerSnapshot {
 export interface AppSettings {
   ai: AiConfig;
   never_ask_shortcut: boolean;
+  font_size: number;
 }
 
 // ── 端口转发类型 ──
@@ -250,11 +251,11 @@ export const api = {
 
   /** 导出连接配置到 JSON 文件 */
   exportConnections: (filePath: string) =>
-    invoke<void>('export_connections', { file_path: filePath }),
+    invoke<void>('export_connections', { filePath }),
 
   /** 导入连接配置（返回导入数量） */
   importConnections: (filePath: string) =>
-    invoke<number>('import_connections', { file_path: filePath }),
+    invoke<number>('import_connections', { filePath }),
 
   // ── 文件管理（SFTP / FTP）──
 
@@ -272,19 +273,19 @@ export const api = {
 
   /** 删除远程文件或目录 */
   fileDelete: (id: SessionId, path: string, isDir: boolean) =>
-    invoke<void>('file_delete', { id, path, is_dir: isDir }),
+    invoke<void>('file_delete', { id, path, isDir }),
 
   /** 重命名远程文件或目录 */
   fileRename: (id: SessionId, oldPath: string, newPath: string) =>
-    invoke<void>('file_rename', { id, old_path: oldPath, new_path: newPath }),
+    invoke<void>('file_rename', { id, oldPath, newPath }),
 
   /** 上传本地文件到远程 */
   fileUpload: (id: SessionId, localPath: string, remotePath: string) =>
-    invoke<void>('file_upload', { id, local_path: localPath, remote_path: remotePath }),
+    invoke<void>('file_upload', { id, localPath, remotePath }),
 
   /** 下载远程文件到本地 */
   fileDownload: (id: SessionId, remotePath: string, localPath: string) =>
-    invoke<void>('file_download', { id, remote_path: remotePath, local_path: localPath }),
+    invoke<void>('file_download', { id, remotePath, localPath }),
 
   /** 读取远程文件内容（文本） */
   fileRead: (id: SessionId, path: string) =>
@@ -296,7 +297,7 @@ export const api = {
 
   /** 递归下载远程目录到本地 */
   fileDownloadDir: (id: SessionId, remoteDir: string, localDir: string) =>
-    invoke<void>('file_download_dir', { id, remote_dir: remoteDir, local_dir: localDir }),
+    invoke<void>('file_download_dir', { id, remoteDir, localDir }),
 
   /** 修改远程文件权限 */
   fileChmod: (id: SessionId, path: string, mode: number) =>
@@ -304,17 +305,17 @@ export const api = {
 
   /** 递归上传本地目录到远程 */
   fileUploadDir: (id: SessionId, localDir: string, remoteDir: string) =>
-    invoke<void>('file_upload_dir', { id, local_dir: localDir, remote_dir: remoteDir }),
+    invoke<void>('file_upload_dir', { id, localDir, remoteDir }),
 
   /** 跨服务器传输文件 */
   fileTransfer: (srcId: SessionId, dstId: SessionId, srcPath: string, dstDir: string) =>
-    invoke<void>('file_transfer', { src_id: srcId, dst_id: dstId, src_path: srcPath, dst_dir: dstDir }),
+    invoke<void>('file_transfer', { srcId, dstId, srcPath, dstDir }),
 
   // ── AI ──
 
   /** AI 对话（调用 OpenAI 兼容 API） */
   aiChat: (config: AiConfig, apiKey: string, messages: ChatMessage[], useTools: boolean) =>
-    invoke<AiChatResponse>('ai_chat', { config, api_key: apiKey, messages, use_tools: useTools }),
+    invoke<AiChatResponse>('ai_chat', { config, apiKey, messages, useTools }),
 
   /** 在 SSH 会话上执行命令并返回结果 */
   sessionExec: (id: SessionId, command: string) =>
@@ -324,7 +325,7 @@ export const api = {
 
   /** 响应主机密钥验证请求 */
   hostKeyRespond: (sessionId: string, accept: boolean) =>
-    invoke<void>('host_key_respond', { session_id: sessionId, accept }),
+    invoke<void>('host_key_respond', { sessionId, accept }),
 
   /** 创建 Telnet 终端会话，返回 sessionId */
   telnetConnect: (config: ConnectionConfig) =>

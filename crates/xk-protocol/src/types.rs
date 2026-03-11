@@ -237,6 +237,13 @@ pub struct Group {
 pub struct AppSettings {
     pub ai: AiConfig,
     pub never_ask_shortcut: bool,
+    /// 终端 / 编辑器字体大小（px），默认 14
+    #[serde(default = "default_font_size")]
+    pub font_size: u16,
+}
+
+fn default_font_size() -> u16 {
+    14
 }
 
 impl Default for AppSettings {
@@ -244,6 +251,7 @@ impl Default for AppSettings {
         Self {
             ai: AiConfig::default(),
             never_ask_shortcut: false,
+            font_size: default_font_size(),
         }
     }
 }

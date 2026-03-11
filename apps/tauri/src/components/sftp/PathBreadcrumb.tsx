@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { IconChevronRight, IconHome } from '../../lib/icons';
+import { useSettingsStore } from '../../stores/settingsStore';
 
 interface PathBreadcrumbProps {
   currentPath: string;
@@ -26,6 +27,13 @@ export default function PathBreadcrumb({ currentPath, onNavigate }: PathBreadcru
   const [editing, setEditing] = useState(false);
   const [inputValue, setInputValue] = useState(currentPath);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const fontSz = useSettingsStore((s) => s.settings.font_size);
+  const scale = (fontSz || 14) / 14;
+  const barH = Math.round(32 * scale);
+  const homeIconSz = Math.round(12 * scale);
+  const chevronSz = Math.round(10 * scale);
+  const inputH = Math.round(24 * scale);
 
   // 同步外部路径变化
   useEffect(() => {
@@ -64,7 +72,7 @@ export default function PathBreadcrumb({ currentPath, onNavigate }: PathBreadcru
 
   if (editing) {
     return (
-      <div className="flex items-center h-8 px-2 bg-bg-surface border-b border-border">
+      <div className="flex items-center px-2 bg-bg-surface border-b border-border" style={{ height: barH }}>
         <input
           ref={inputRef}
           type="text"
@@ -72,7 +80,8 @@ export default function PathBreadcrumb({ currentPath, onNavigate }: PathBreadcru
           onChange={(e) => setInputValue(e.target.value)}
           onBlur={handleSubmit}
           onKeyDown={handleKeyDown}
-          className="flex-1 h-6 px-2 text-xs text-text bg-bg-deep border border-border
+          style={{ height: inputH }}
+          className="flex-1 px-2 text-xs text-text bg-bg-deep border border-border
             rounded-sm outline-none focus:border-primary/60"
           spellCheck={false}
         />
@@ -82,8 +91,9 @@ export default function PathBreadcrumb({ currentPath, onNavigate }: PathBreadcru
 
   return (
     <div
-      className="flex items-center h-8 px-2 bg-bg-surface border-b border-border
+      className="flex items-center px-2 bg-bg-surface border-b border-border
         overflow-x-auto cursor-text gap-0.5"
+      style={{ height: barH }}
       onClick={(e) => {
         // 点击空白区域进入编辑模式
         if (e.target === e.currentTarget) setEditing(true);
@@ -104,10 +114,10 @@ export default function PathBreadcrumb({ currentPath, onNavigate }: PathBreadcru
                   : 'text-text3 hover:text-text hover:bg-bg-hover cursor-pointer'
                 }`}
             >
-              {i === 0 ? <IconHome size={12} /> : seg.label}
+              {i === 0 ? <IconHome size={homeIconSz} /> : seg.label}
             </button>
             {!isLast && (
-              <IconChevronRight size={10} className="text-text3 shrink-0 mx-0.5" />
+              <IconChevronRight size={chevronSz} className="text-text3 shrink-0 mx-0.5" />
             )}
           </span>
         );

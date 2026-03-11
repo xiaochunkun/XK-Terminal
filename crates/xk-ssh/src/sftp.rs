@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use russh_sftp::client::SftpSession;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 use tracing::debug;
 
@@ -174,7 +175,14 @@ impl FileManager for SftpFileManager {
             .await
             .map_err(|e| XkError::Io(format!("read local {}: {e}", local.display())))?;
         let sftp = self.sftp.lock().await;
-        sftp.write(remote, &data)
+        // 使用 create() 而非 write()：create 带 CREATE|TRUNCATE|WRITE 标志，
+        // 可正确创建不存在的远程文件；write() 只有 WRITE 标志，文件不存在会报错。
+        let mut file = sftp.create(remote)
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("create remote {remote}: {e}"),
+            })?;
+        file.write_all(&data)
             .await
             .map_err(|e| XkError::SftpError {
                 reason: format!("write remote {remote}: {e}"),
@@ -192,7 +200,12 @@ impl FileManager for SftpFileManager {
 
     async fn write_file(&self, path: &str, content: &str) -> Result<()> {
         let sftp = self.sftp.lock().await;
-        sftp.write(path, content.as_bytes())
+        let mut file = sftp.create(path)
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("create {path}: {e}"),
+            })?;
+        file.write_all(content.as_bytes())
             .await
             .map_err(|e| XkError::SftpError {
                 reason: format!("write {path}: {e}"),

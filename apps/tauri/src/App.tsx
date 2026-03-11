@@ -9,15 +9,31 @@ import { useSessionEvents } from './hooks/useSession';
 import { useShortcuts } from './hooks/useShortcuts';
 import { useConnectionStore } from './stores/connectionStore';
 import { useTunnelStore } from './stores/tunnelStore';
+import { useSettingsStore } from './stores/settingsStore';
 import ToastContainer from './components/shared/Toast';
 import CommandPalette from './components/shared/CommandPalette';
 import HostKeyDialog from './components/shared/HostKeyDialog';
 import ConnectionForm from './components/connection/ConnectionForm';
 
+/** 默认字体大小（px） */
+const DEFAULT_FONT_SIZE = 14;
+
+/** tokens.css 中的基准文字大小（对应 font_size = 14） */
+const BASE_TEXT_TOKENS: Record<string, number> = {
+  '--text-xs': 9,
+  '--text-sm': 11,
+  '--text-base': 12,
+  '--text-md': 13,
+  '--text-lg': 15,
+  '--text-xl': 16,
+  '--text-xxl': 22,
+};
+
 function App() {
   const sidebarVisible = useUiStore((s) => s.sidebarVisible);
   const showConnectionForm = useUiStore((s) => s.showConnectionForm);
   const setShowConnectionForm = useUiStore((s) => s.setShowConnectionForm);
+  const fontSize = useSettingsStore((s) => s.settings.font_size);
 
   // 全局监听 Tauri 事件桥接（PTY 输出、状态变更、会话关闭）
   useSessionEvents();
@@ -25,15 +41,25 @@ function App() {
   // 全局键盘快捷键
   useShortcuts();
 
-  // 启动时加载连接和分组数据 + 自动启动隧道
+  // 启动时加载连接和分组数据 + 自动启动隧道 + 加载设置
   useEffect(() => {
     useConnectionStore.getState().loadAll();
+    useSettingsStore.getState().loadSettings();
     // 加载隧道规则并自动启动标记了 auto_start 的隧道
     const tunnelStore = useTunnelStore.getState();
     tunnelStore.loadRules().then(() => {
       tunnelStore.autoStartTunnels();
     });
   }, []);
+
+  // 根据字体大小设置缩放整个 UI（动态更新 CSS 文字大小变量）
+  useEffect(() => {
+    const scale = (fontSize || DEFAULT_FONT_SIZE) / DEFAULT_FONT_SIZE;
+    const root = document.documentElement;
+    for (const [varName, basePx] of Object.entries(BASE_TEXT_TOKENS)) {
+      root.style.setProperty(varName, `${Math.round(basePx * scale)}px`);
+    }
+  }, [fontSize]);
 
   return (
     <div className="h-screen w-screen bg-bg-deep text-text flex flex-col overflow-hidden">

@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import { api } from '../../lib/tauri';
 import { useToastStore } from '../../stores/toastStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 import { IconLoader, IconX } from '../../lib/icons';
 
 // ---------------------------------------------------------------------------
@@ -207,7 +208,7 @@ export default function FileEditor({ sessionId, filePath, fileName, onClose }: F
           onMount={handleEditorMount}
           theme="vs-dark"
           options={{
-            fontSize: 14,
+            fontSize: useSettingsStore.getState().settings.font_size || 14,
             fontFamily: 'Cascadia Code, JetBrains Mono, Consolas, monospace',
             minimap: { enabled: false },
             wordWrap: 'on',
