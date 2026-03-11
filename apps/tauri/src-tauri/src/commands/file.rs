@@ -7,7 +7,7 @@ use tauri::State;
 use tokio::sync::Mutex;
 
 use xk_core::SessionManager;
-use xk_protocol::{FileEntry, SessionId};
+use xk_protocol::{FileEntry, SessionId, TransferControl, TransferControlMap};
 
 /// 为 SSH 会话初始化 SFTP 子系统
 #[tauri::command]
@@ -73,15 +73,68 @@ pub async fn file_rename(
 #[tauri::command]
 pub async fn file_upload(
     state: State<'_, Arc<Mutex<SessionManager>>>,
+    control_map: State<'_, TransferControlMap>,
     id: SessionId,
     local_path: String,
     remote_path: String,
+    transfer_id: String,
 ) -> Result<(), String> {
+    let control = Arc::new(TransferControl::new());
+    {
+        let mut map = control_map.lock().map_err(|e| e.to_string())?;
+        map.insert(transfer_id.clone(), control.clone());
+    }
     let local = PathBuf::from(&local_path);
     let mgr = state.lock().await;
-    mgr.file_upload(&id, &local, &remote_path)
+    let result = mgr
+        .file_upload(&id, &local, &remote_path, control)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    // 清理控制句柄
+    {
+        let mut map = control_map.lock().map_err(|e| e.to_string())?;
+        map.remove(&transfer_id);
+    }
+    result
+}
+
+/// 暂停传输
+#[tauri::command]
+pub async fn transfer_pause(
+    control_map: State<'_, TransferControlMap>,
+    transfer_id: String,
+) -> Result<(), String> {
+    let map = control_map.lock().map_err(|e| e.to_string())?;
+    match map.get(&transfer_id) {
+        Some(ctrl) => { ctrl.pause(); Ok(()) }
+        None => Err("transfer not found".into()),
+    }
+}
+
+/// 恢复传输
+#[tauri::command]
+pub async fn transfer_resume(
+    control_map: State<'_, TransferControlMap>,
+    transfer_id: String,
+) -> Result<(), String> {
+    let map = control_map.lock().map_err(|e| e.to_string())?;
+    match map.get(&transfer_id) {
+        Some(ctrl) => { ctrl.resume(); Ok(()) }
+        None => Err("transfer not found".into()),
+    }
+}
+
+/// 取消传输
+#[tauri::command]
+pub async fn transfer_cancel(
+    control_map: State<'_, TransferControlMap>,
+    transfer_id: String,
+) -> Result<(), String> {
+    let map = control_map.lock().map_err(|e| e.to_string())?;
+    match map.get(&transfer_id) {
+        Some(ctrl) => { ctrl.cancel(); Ok(()) }
+        None => Err("transfer not found".into()),
+    }
 }
 
 /// 下载远程文件到本地

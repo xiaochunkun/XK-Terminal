@@ -138,6 +138,25 @@ export const IconCode = createIcon(
   { strokeWidth: 1.8 }
 );
 
+export const IconConnections = createIcon(
+  <>
+    {/* 顶部主机 */}
+    <rect x="9" y="1" width="6" height="4" rx="1"/>
+    {/* 中心节点 */}
+    <circle cx="12" cy="12" r="1.5"/>
+    {/* 左侧连接 */}
+    <rect x="1" y="18" width="6" height="4" rx="1"/>
+    {/* 右侧连接 */}
+    <rect x="17" y="18" width="6" height="4" rx="1"/>
+    {/* 连线：主机 → 节点 */}
+    <line x1="12" y1="5" x2="12" y2="10.5"/>
+    {/* 连线：节点 → 左 */}
+    <line x1="10.9" y1="13.3" x2="4" y2="18"/>
+    {/* 连线：节点 → 右 */}
+    <line x1="13.1" y1="13.3" x2="20" y2="18"/>
+  </>
+);
+
 export const IconConnFTP = createIcon(
   <>
     <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
@@ -537,7 +556,7 @@ export type IconName =
   | 'ai' | 'alert' | 'alertCircle' | 'batch' | 'brain' | 'camera'
   | 'checkAll' | 'checkCircle' | 'chevronDown' | 'chevronLeft' | 'chevronRight'
   | 'chevronUp' | 'clipboard' | 'close' | 'cornerUpLeft'
-  | 'cloud' | 'code' | 'connFTP' | 'connLocal' | 'connRDP'
+  | 'cloud' | 'code' | 'connections' | 'connFTP' | 'connLocal' | 'connRDP'
   | 'connSSH' | 'connTelnet' | 'connVNC' | 'container' | 'copy'
   | 'database' | 'docker' | 'download' | 'edit' | 'fileArchive'
   | 'fileCode' | 'fileImage' | 'fileKey' | 'filePlus' | 'fileText'
@@ -567,6 +586,7 @@ export const iconMap: Record<IconName, React.ComponentType<IconProps>> = {
   cornerUpLeft: IconCornerUpLeft,
   cloud: IconCloud,
   code: IconCode,
+  connections: IconConnections,
   connFTP: IconConnFTP,
   connLocal: IconConnLocal,
   connRDP: IconConnRDP,

@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use xk_protocol::{
     AuthMethod, ConnectionConfig, FileEntry, FileManager, Protocol, Result, SessionCommand,
-    SessionEvent, SessionId, XkError,
+    SessionEvent, SessionId, TransferControl, XkError,
 };
 use xk_storage::{SecretStore, StorageService};
 
@@ -274,12 +274,123 @@ impl SessionManager {
         self.get_file_manager(id)?.rename(old, new).await
     }
 
-    pub async fn file_upload(&self, id: &str, local: &Path, remote: &str) -> Result<()> {
-        self.get_file_manager(id)?.upload(local, remote).await
+    pub async fn file_upload(
+        &self,
+        id: &str,
+        local: &Path,
+        remote: &str,
+        control: Arc<TransferControl>,
+    ) -> Result<()> {
+        let file_name = local
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        // 读取本地文件
+        let data = tokio::fs::read(local)
+            .await
+            .map_err(|e| XkError::Io(format!("read local {}: {e}", local.display())))?;
+        let bytes_total = data.len() as u64;
+
+        // 发送开始事件
+        let _ = self
+            .event_tx
+            .send(SessionEvent::TransferProgress {
+                session_id: id.to_string(),
+                file_name: file_name.clone(),
+                files_done: 0,
+                files_total: 1,
+                bytes_done: 0,
+                bytes_total,
+            })
+            .await;
+
+        // 进度中继通道：上传实现产生 (bytes_done, bytes_total) → relay 任务转发为 SessionEvent
+        let (progress_tx, mut progress_rx) = mpsc::channel::<(u64, u64)>(64);
+        let event_tx = self.event_tx.clone();
+        let sid = id.to_string();
+        let fname = file_name.clone();
+        let relay = tokio::spawn(async move {
+            while let Some((done, total)) = progress_rx.recv().await {
+                let _ = event_tx
+                    .send(SessionEvent::TransferProgress {
+                        session_id: sid.clone(),
+                        file_name: fname.clone(),
+                        files_done: 0,
+                        files_total: 1,
+                        bytes_done: done,
+                        bytes_total: total,
+                    })
+                    .await;
+            }
+        });
+
+        let fm = self.get_file_manager(id)?;
+        let result = fm
+            .upload_bytes_with_control(&data, remote, control.clone(), progress_tx)
+            .await;
+
+        // 等待 relay 任务排干剩余事件
+        let _ = relay.await;
+
+        // 若取消，不发完成事件
+        if !control.is_cancelled() {
+            let _ = self
+                .event_tx
+                .send(SessionEvent::TransferProgress {
+                    session_id: id.to_string(),
+                    file_name,
+                    files_done: 1,
+                    files_total: 1,
+                    bytes_done: bytes_total,
+                    bytes_total,
+                })
+                .await;
+        }
+
+        result
     }
 
     pub async fn file_download(&self, id: &str, remote: &str, local: &Path) -> Result<()> {
-        self.get_file_manager(id)?.download(remote, local).await
+        let file_name = remote
+            .rsplit('/')
+            .next()
+            .unwrap_or(remote)
+            .to_string();
+
+        // 发送开始事件（bytes_total=0 因为此时还不知道远程文件大小）
+        let _ = self
+            .event_tx
+            .send(SessionEvent::TransferProgress {
+                session_id: id.to_string(),
+                file_name: file_name.clone(),
+                files_done: 0,
+                files_total: 1,
+                bytes_done: 0,
+                bytes_total: 0,
+            })
+            .await;
+
+        let result = self.get_file_manager(id)?.download(remote, local).await;
+
+        // 下载完成后发送完成事件
+        let done_bytes = tokio::fs::metadata(local)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let _ = self
+            .event_tx
+            .send(SessionEvent::TransferProgress {
+                session_id: id.to_string(),
+                file_name,
+                files_done: 1,
+                files_total: 1,
+                bytes_done: done_bytes,
+                bytes_total: done_bytes,
+            })
+            .await;
+
+        result
     }
 
     pub async fn file_read(&self, id: &str, path: &str) -> Result<String> {

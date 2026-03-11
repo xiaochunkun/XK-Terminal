@@ -8,10 +8,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use russh_sftp::client::SftpSession;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex};
 use tracing::debug;
 
-use xk_protocol::{FileEntry, FileManager, Result, XkError};
+use xk_protocol::{FileEntry, FileManager, Result, TransferControl, XkError};
 
 use crate::session::SshClientRef;
 
@@ -163,7 +163,7 @@ impl FileManager for SftpFileManager {
             .map_err(|e| XkError::SftpError {
                 reason: format!("read remote {remote}: {e}"),
             })?;
-        drop(sftp); // 释放锁后写本地文件
+        drop(sftp);
         tokio::fs::write(local, &data)
             .await
             .map_err(|e| XkError::Io(format!("write local {}: {e}", local.display())))?;
@@ -174,18 +174,67 @@ impl FileManager for SftpFileManager {
         let data = tokio::fs::read(local)
             .await
             .map_err(|e| XkError::Io(format!("read local {}: {e}", local.display())))?;
+        self.upload_bytes(&data, remote).await
+    }
+
+    async fn upload_bytes(&self, data: &[u8], remote: &str) -> Result<()> {
         let sftp = self.sftp.lock().await;
-        // 使用 create() 而非 write()：create 带 CREATE|TRUNCATE|WRITE 标志，
-        // 可正确创建不存在的远程文件；write() 只有 WRITE 标志，文件不存在会报错。
         let mut file = sftp.create(remote)
             .await
             .map_err(|e| XkError::SftpError {
                 reason: format!("create remote {remote}: {e}"),
             })?;
-        file.write_all(&data)
+        file.write_all(data)
             .await
             .map_err(|e| XkError::SftpError {
                 reason: format!("write remote {remote}: {e}"),
+            })?;
+        file.flush()
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("flush remote {remote}: {e}"),
+            })?;
+        Ok(())
+    }
+
+    async fn upload_bytes_with_control(
+        &self,
+        data: &[u8],
+        remote: &str,
+        control: Arc<TransferControl>,
+        progress: mpsc::Sender<(u64, u64)>,
+    ) -> Result<()> {
+        const CHUNK_SIZE: usize = 256 * 1024; // 256 KB
+        let total = data.len() as u64;
+
+        let sftp = self.sftp.lock().await;
+        let mut file = sftp.create(remote)
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("create remote {remote}: {e}"),
+            })?;
+
+        let mut offset: usize = 0;
+        while offset < data.len() {
+            // 每块前检查暂停/取消
+            if control.check_point().await {
+                return Err(XkError::TransferCancelled);
+            }
+
+            let end = (offset + CHUNK_SIZE).min(data.len());
+            file.write_all(&data[offset..end])
+                .await
+                .map_err(|e| XkError::SftpError {
+                    reason: format!("write remote {remote}: {e}"),
+                })?;
+            offset = end;
+            let _ = progress.try_send((offset as u64, total));
+        }
+
+        file.flush()
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("flush remote {remote}: {e}"),
             })?;
         Ok(())
     }

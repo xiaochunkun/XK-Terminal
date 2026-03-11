@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: #0d0e1a;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  display: flex; align-items: center; justify-content: center;
+  -webkit-app-region: drag; user-select: none;
+}
+
+/* Subtle background glow */
+.bg-glow {
+  position: fixed; inset: 0; pointer-events: none;
+}
+.bg-glow::before {
+  content: ''; position: absolute;
+  width: 320px; height: 320px;
+  top: 38%; left: 50%; transform: translate(-50%, -50%);
+  background: radial-gradient(circle, rgba(137,180,250,0.07) 0%, transparent 70%);
+  border-radius: 50%;
+}
+
+.splash {
+  display: flex; flex-direction: column; align-items: center;
+  position: relative; z-index: 1;
+}
+
+/* ── Logo circle ── */
+.logo {
+  position: relative; width: 80px; height: 80px;
+  animation: logo-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+}
+@keyframes logo-in {
+  from { transform: scale(0.5); opacity: 0; }
+  to   { transform: scale(1); opacity: 1; }
+}
+
+/* Outer ring – slow spin */
+.logo-ring {
+  position: absolute; inset: -4px; border-radius: 50%;
+  border: 1.5px solid rgba(137,180,250,0.12);
+}
+.logo-ring::after {
+  content: ''; position: absolute; inset: -1.5px; border-radius: 50%;
+  border: 1.5px solid transparent;
+  border-top-color: rgba(137,180,250,0.45);
+  animation: spin 2.5s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Circle background */
+.logo-circle {
+  width: 80px; height: 80px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(145deg, rgba(137,180,250,0.1), rgba(137,180,250,0.03));
+  border: 1px solid rgba(137,180,250,0.15);
+}
+.logo-circle svg {
+  width: 34px; height: 34px; color: rgba(137,180,250,0.85);
+  filter: drop-shadow(0 0 8px rgba(137,180,250,0.3));
+}
+
+/* ── Title ── */
+.title {
+  margin-top: 22px;
+  font-size: 20px; font-weight: 600; letter-spacing: 0.5px;
+  color: #cdd6f4;
+  animation: fade-up 0.5s 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+}
+
+/* ── Subtitle ── */
+.subtitle {
+  margin-top: 6px;
+  font-size: 10px; letter-spacing: 2.5px; text-transform: uppercase;
+  color: rgba(205,214,244,0.3);
+  animation: fade-up 0.5s 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+}
+
+@keyframes fade-up {
+  from { transform: translateY(10px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
+
+/* ── Loading bar ── */
+.loader {
+  margin-top: 28px;
+  width: 120px; height: 2px;
+  background: rgba(255,255,255,0.05);
+  border-radius: 2px; overflow: hidden;
+  animation: fade-up 0.5s 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+}
+.loader-bar {
+  width: 35%; height: 100%; border-radius: 2px;
+  background: linear-gradient(90deg, rgba(137,180,250,0.6), rgba(137,180,250,0.2));
+  animation: slide-right 1.4s ease-in-out infinite;
+}
+@keyframes slide-right {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(380%); }
+}
+</style>
+</head>
+<body>
+  <div class="bg-glow"></div>
+
+  <div class="splash">
+    <div class="logo">
+      <div class="logo-ring"></div>
+      <div class="logo-circle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="4 17 10 11 4 5"/>
+          <line x1="12" y1="19" x2="20" y2="19"/>
+        </svg>
+      </div>
+    </div>
+
+    <div class="title">XK Terminal</div>
+    <div class="subtitle">Intelligent Remote Management</div>
+    <div class="loader"><div class="loader-bar"></div></div>
+  </div>
+</body>
+</html>

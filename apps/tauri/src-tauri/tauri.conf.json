@@ -18,7 +18,8 @@
         "width": 400,
         "height": 300,
         "decorations": false,
-        "transparent": true,
+        "transparent": false,
+        "backgroundColor": "#0d0e1a",
         "alwaysOnTop": true,
         "center": true,
         "resizable": false

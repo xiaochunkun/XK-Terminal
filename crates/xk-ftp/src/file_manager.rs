@@ -9,10 +9,10 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use futures_lite::io::{AsyncReadExt, AsyncWriteExt};
 use suppaftp::AsyncFtpStream;
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex};
 use tracing::debug;
 
-use xk_protocol::{FileEntry, FileManager, Result, XkError};
+use xk_protocol::{FileEntry, FileManager, Result, TransferControl, XkError};
 
 /// 基于 suppaftp 的 FTP 文件管理器
 pub struct FtpFileManager {
@@ -109,6 +109,53 @@ impl FileManager for FtpFileManager {
             .await
             .map_err(|e| XkError::Io(format!("read local {}: {e}", local.display())))?;
         self.write_remote_bytes(remote, &data).await
+    }
+
+    async fn upload_bytes(&self, data: &[u8], remote: &str) -> Result<()> {
+        self.write_remote_bytes(remote, data).await
+    }
+
+    async fn upload_bytes_with_control(
+        &self,
+        data: &[u8],
+        remote: &str,
+        control: Arc<TransferControl>,
+        progress: mpsc::Sender<(u64, u64)>,
+    ) -> Result<()> {
+        const CHUNK_SIZE: usize = 256 * 1024;
+        let total = data.len() as u64;
+
+        let mut ftp = self.ftp.lock().await;
+        let mut stream = ftp
+            .put_with_stream(remote)
+            .await
+            .map_err(|e| XkError::FtpError {
+                reason: format!("put {remote}: {e}"),
+            })?;
+
+        let mut offset: usize = 0;
+        while offset < data.len() {
+            if control.check_point().await {
+                // 取消：尝试关闭流
+                let _ = ftp.finalize_put_stream(stream).await;
+                return Err(XkError::TransferCancelled);
+            }
+
+            let end = (offset + CHUNK_SIZE).min(data.len());
+            stream
+                .write_all(&data[offset..end])
+                .await
+                .map_err(|e| XkError::Io(format!("write stream {remote}: {e}")))?;
+            offset = end;
+            let _ = progress.try_send((offset as u64, total));
+        }
+
+        ftp.finalize_put_stream(stream)
+            .await
+            .map_err(|e| XkError::FtpError {
+                reason: format!("finalize put {remote}: {e}"),
+            })?;
+        Ok(())
     }
 
     async fn read_file(&self, path: &str) -> Result<String> {

@@ -280,8 +280,20 @@ export const api = {
     invoke<void>('file_rename', { id, oldPath, newPath }),
 
   /** 上传本地文件到远程 */
-  fileUpload: (id: SessionId, localPath: string, remotePath: string) =>
-    invoke<void>('file_upload', { id, localPath, remotePath }),
+  fileUpload: (id: SessionId, localPath: string, remotePath: string, transferId: string) =>
+    invoke<void>('file_upload', { id, localPath, remotePath, transferId }),
+
+  /** 暂停传输 */
+  transferPause: (transferId: string) =>
+    invoke<void>('transfer_pause', { transferId }),
+
+  /** 恢复传输 */
+  transferResume: (transferId: string) =>
+    invoke<void>('transfer_resume', { transferId }),
+
+  /** 取消传输 */
+  transferCancel: (transferId: string) =>
+    invoke<void>('transfer_cancel', { transferId }),
 
   /** 下载远程文件到本地 */
   fileDownload: (id: SessionId, remotePath: string, localPath: string) =>

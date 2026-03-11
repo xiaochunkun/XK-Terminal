@@ -4,8 +4,10 @@ use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot};
 
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::error::Result;
+use crate::transfer::TransferControl;
 use crate::types::{ConnectionConfig, FileEntry, Protocol, SessionId};
 
 /// 会话运行状态
@@ -84,6 +86,19 @@ pub trait FileManager: Send + Sync {
     async fn rename(&self, old: &str, new: &str) -> Result<()>;
     async fn download(&self, remote: &str, local: &Path) -> Result<()>;
     async fn upload(&self, local: &Path, remote: &str) -> Result<()>;
+    /// 上传内存中的数据到远程路径（避免重复读取本地文件）
+    async fn upload_bytes(&self, data: &[u8], remote: &str) -> Result<()>;
+    /// 分块上传（支持暂停/取消控制 + 进度回调）
+    /// 默认实现忽略 control，直接调用 upload_bytes
+    async fn upload_bytes_with_control(
+        &self,
+        data: &[u8],
+        remote: &str,
+        _control: Arc<TransferControl>,
+        _progress: mpsc::Sender<(u64, u64)>,
+    ) -> Result<()> {
+        self.upload_bytes(data, remote).await
+    }
     async fn read_file(&self, path: &str) -> Result<String>;
     async fn write_file(&self, path: &str, content: &str) -> Result<()>;
     async fn chmod(&self, path: &str, mode: u32) -> Result<()>;

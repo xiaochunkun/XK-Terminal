@@ -65,6 +65,9 @@ pub enum XkError {
     #[error("transfer failed: {reason}")]
     TransferFailed { reason: String },
 
+    #[error("transfer cancelled")]
+    TransferCancelled,
+
     // ── 其他 ──
 
     #[error("{0}")]

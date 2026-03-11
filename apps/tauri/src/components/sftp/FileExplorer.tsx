@@ -11,8 +11,9 @@ import FileList from './FileList';
 import TransferDialog from './TransferDialog';
 import CompressDialog from './CompressDialog';
 import ChmodDialog from './ChmodDialog';
-import TransferProgressBar from './TransferProgressBar';
+import TransferPanel from './TransferPanel';
 import UploadConflictDialog, { type ConflictAction, type ConflictRequest } from './UploadConflictDialog';
+import { useTransferStore, createTransferId } from '../../stores/transferStore';
 import { IconLoader, IconUpload } from '../../lib/icons';
 
 interface FileExplorerProps {
@@ -69,6 +70,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
       const currentPath = currentPathRef.current;
       const entries = useSftpStore.getState().browsers[sessionId]?.entries ?? [];
       const existingNames = new Set(entries.map((e) => e.name));
+      const { addTransfer, updateTransfer } = useTransferStore.getState();
 
       let successCount = 0;
       let errorCount = 0;
@@ -95,22 +97,48 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
           if (action === 'rename' && newName) {
             fileName = newName;
             remotePath = currentPath === '/' ? `/${fileName}` : `${currentPath}/${fileName}`;
-            existingNames.add(fileName); // 防止后续文件再次重名到同一名称
+            existingNames.add(fileName);
           }
         }
 
+        const tid = createTransferId();
+        addTransfer(sessionId, {
+          id: tid,
+          direction: 'upload',
+          fileName,
+          status: 'active',
+          filesTotal: 1,
+          startedAt: Date.now(),
+        });
+
+        // 辅助：检查传输是否已被用户取消
+        const isCancelled = () =>
+          useTransferStore.getState().transfers[sessionId]?.find((t) => t.id === tid)?.status === 'error';
+
         try {
-          await api.fileUpload(sessionId, normalizedPath, remotePath);
-          successCount++;
+          await api.fileUpload(sessionId, normalizedPath, remotePath, tid);
+          if (!isCancelled()) {
+            updateTransfer(sessionId, tid, { status: 'done', completedAt: Date.now() });
+            successCount++;
+          }
           existingNames.add(fileName);
         } catch (fileErr) {
+          if (isCancelled()) continue;
           // 可能是目录，回退尝试目录上传
           try {
+            // 目录上传：标记 filesTotal 以便接收 Rust 进度事件
+            updateTransfer(sessionId, tid, { filesTotal: 2 });
             await api.fileUploadDir(sessionId, normalizedPath, remotePath);
-            successCount++;
-          } catch {
+            if (!isCancelled()) {
+              updateTransfer(sessionId, tid, { status: 'done', completedAt: Date.now() });
+              successCount++;
+            }
+          } catch (dirErr) {
+            if (isCancelled()) continue;
+            const errMsg = fileErr instanceof Error ? fileErr.message : String(fileErr);
+            updateTransfer(sessionId, tid, { status: 'error', error: errMsg, completedAt: Date.now() });
             errorCount++;
-            lastError = fileErr instanceof Error ? fileErr.message : String(fileErr);
+            lastError = errMsg;
           }
         }
       }
@@ -254,6 +282,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
     if (toDownload.length === 0) return;
 
     const entries = browser?.entries ?? [];
+    const { addTransfer, updateTransfer } = useTransferStore.getState();
     let successCount = 0;
     let errorCount = 0;
 
@@ -261,21 +290,47 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
       const entry = entries.find((e) => e.path === p);
       if (!entry) continue;
 
+      const tid = createTransferId();
+
       try {
         if (entry.is_dir) {
-          // 目录递归下载
           const localDir = await openDialog({ directory: true, title: `下载目录 ${entry.name} 到...` });
           if (!localDir) continue;
+          addTransfer(sessionId, {
+            id: tid,
+            direction: 'download',
+            fileName: entry.name,
+            status: 'active',
+            filesTotal: 2,
+            startedAt: Date.now(),
+          });
           const targetDir = `${localDir}/${entry.name}`;
           await api.fileDownloadDir(sessionId, entry.path, targetDir);
+          updateTransfer(sessionId, tid, { status: 'done', completedAt: Date.now() });
           successCount++;
         } else {
           const localPath = await pickDownloadPath(entry.name);
           if (!localPath) continue;
+          addTransfer(sessionId, {
+            id: tid,
+            direction: 'download',
+            fileName: entry.name,
+            status: 'active',
+            filesTotal: 1,
+            bytesTotal: entry.size,
+            startedAt: Date.now(),
+          });
           await api.fileDownload(sessionId, entry.path, localPath);
-          successCount++;
+          // 检查是否已被用户取消
+          const cur = useTransferStore.getState().transfers[sessionId]?.find((t) => t.id === tid);
+          if (cur?.status !== 'error') {
+            updateTransfer(sessionId, tid, { status: 'done', completedAt: Date.now() });
+            successCount++;
+          }
         }
-      } catch {
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        updateTransfer(sessionId, tid, { status: 'error', error: errMsg, completedAt: Date.now() });
         errorCount++;
       }
     }
@@ -364,7 +419,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
         currentPath={browser.currentPath}
         onNavigate={(path) => navigate(sessionId, path)}
       />
-      <TransferProgressBar sessionId={sessionId} />
+      <TransferPanel sessionId={sessionId} />
       <FileList
         sessionId={sessionId}
         onOpenFile={onOpenFile}

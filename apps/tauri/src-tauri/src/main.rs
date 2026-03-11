@@ -8,6 +8,7 @@ use tauri::Manager;
 
 use tokio::sync::{mpsc, Mutex};
 use xk_core::SessionManager;
+use xk_protocol::new_transfer_control_map;
 use xk_ssh::HostKeyPendingMap;
 #[cfg(not(windows))]
 use xk_storage::PlainTextSecretStore;
@@ -55,10 +56,14 @@ fn main() {
         mgr.host_key_pending.clone()
     };
 
+    // 传输控制表（独立于 SessionManager 锁，避免死锁）
+    let transfer_control_map = new_transfer_control_map();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(manager)
         .manage(host_key_pending)                  // HostKeyPendingMap — 独立于 SessionManager 锁
+        .manage(transfer_control_map)              // TransferControlMap — 传输暂停/取消
         .manage(storage)                        // Arc<StorageService> — 存储命令使用
         .manage(secrets)                        // Arc<dyn SecretStore> — 密钥命令使用
         .invoke_handler(tauri::generate_handler![
@@ -92,6 +97,9 @@ fn main() {
             commands::file::file_transfer,
             commands::file::file_download_dir,
             commands::file::file_upload_dir,
+            commands::file::transfer_pause,
+            commands::file::transfer_resume,
+            commands::file::transfer_cancel,
             commands::ai::ai_chat,
             commands::ai::session_exec,
             commands::launcher::rdp_launch,

@@ -1,5 +1,5 @@
 import {
-  IconConnSSH, IconTerminal, IconAi, IconDocker, IconCode, IconBatch,
+  IconConnections, IconTerminal, IconAi, IconDocker, IconCode, IconBatch,
   IconMonitor, IconCamera, IconTunnel, IconGear,
 } from '../../lib/icons';
 import { useUiStore, type PanelId } from '../../stores/uiStore';
@@ -15,7 +15,7 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-  { id: 'connections', icon: IconConnSSH,  label: '连接管理',   position: 'top' },
+  { id: 'connections', icon: IconConnections, label: '连接管理', position: 'top' },
   { id: 'terminal',    icon: IconTerminal, label: '终端',       position: 'top' },
   { id: 'ai',          icon: IconAi,       label: 'AI 助手',    position: 'top' },
   { id: 'docker',      icon: IconDocker,   label: 'Docker',     position: 'top' },
