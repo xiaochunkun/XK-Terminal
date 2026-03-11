@@ -10,7 +10,7 @@ use crate::metrics::SystemMetrics;
 pub fn collect_command() -> &'static str {
     concat!(
         "echo '__CPU__' && top -bn1 | grep 'Cpu(s)' | awk '{print $2+$4}' && ",
-        "echo '__MEM__' && free -m | awk '/Mem:/{printf \"%s %s %s\\n\",$2,$3,$3/$2*100}' && ",
+        "echo '__MEM__' && awk '/MemTotal:/{t=$2} /MemAvailable:/{a=$2} END{u=t-a; printf \"%d %d %.1f\\n\",t/1024,u/1024,u/t*100}' /proc/meminfo && ",
         "echo '__DISK__' && df -h / | awk 'NR==2{gsub(/%/,\"\",$5); print $5}' && ",
         "echo '__LOAD__' && cat /proc/loadavg | awk '{print $1,$2,$3}' && ",
         "echo '__NET__' && cat /proc/net/dev | awk '/eth0:|ens|enp|wlan0:/{gsub(/:/,\" \",$1); print $2,$10}' | head -1"

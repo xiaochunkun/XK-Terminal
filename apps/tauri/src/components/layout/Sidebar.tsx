@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUiStore } from '../../stores/uiStore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useToastStore } from '../../stores/toastStore';
-import { type ConnectionConfig } from '../../lib/tauri';
+import { type ConnectionConfig, type PortForwardRule } from '../../lib/tauri';
 import { openConnectionSession } from '../../lib/sessionActions';
-import { IconPlus, IconFolderPlus, IconBatch, IconX } from '../../lib/icons';
+import { useTunnelStore } from '../../stores/tunnelStore';
+import { IconPlus, IconFolderPlus, IconBatch, IconRefresh, IconX } from '../../lib/icons';
 import ConnectionForm from '../connection/ConnectionForm';
 import ConnectionList from '../connection/ConnectionList';
+import TunnelForm from '../tunnel/TunnelForm';
 import AiPanel from '../ai/AiPanel';
 import DockerPanel from '../docker/DockerPanel';
 import SnippetPanel from '../snippet/SnippetPanel';
@@ -26,6 +28,28 @@ export default function Sidebar() {
   const [showConnForm, setShowConnForm] = useState(false);
   const [editingConn, setEditingConn] = useState<ConnectionConfig | null>(null);
   const [showBatchDialog, setShowBatchDialog] = useState(false);
+  const [showNewGroupDialog, setShowNewGroupDialog] = useState(false);
+
+  // 端口转发表单状态
+  const [showTunnelForm, setShowTunnelForm] = useState(false);
+  const [editingTunnelRule, setEditingTunnelRule] = useState<PortForwardRule | null>(null);
+  const tunnelLoading = useTunnelStore((s) => s.loading);
+  const refreshTunnelStatus = useTunnelStore((s) => s.refreshStatus);
+
+  const handleNewTunnelRule = useCallback(() => {
+    setEditingTunnelRule(null);
+    setShowTunnelForm(true);
+  }, []);
+
+  const handleEditTunnelRule = useCallback((rule: PortForwardRule) => {
+    setEditingTunnelRule(rule);
+    setShowTunnelForm(true);
+  }, []);
+
+  const handleTunnelFormClose = useCallback(() => {
+    setShowTunnelForm(false);
+    setEditingTunnelRule(null);
+  }, []);
 
   const handleNewConnection = useCallback(() => {
     setEditingConn(null);
@@ -87,6 +111,13 @@ export default function Sidebar() {
         {activePanel === 'connections' && (
           <div className="flex items-center gap-0.5">
             <button
+              onClick={() => setShowNewGroupDialog(true)}
+              className="p-1 rounded-md text-text3 hover:text-text2 hover:bg-bg-hover transition-colors"
+              title="新建分组"
+            >
+              <IconFolderPlus size={15} />
+            </button>
+            <button
               onClick={() => setShowBatchDialog(true)}
               className="p-1 rounded-md text-text3 hover:text-text2 hover:bg-bg-hover transition-colors"
               title="批量执行"
@@ -102,11 +133,30 @@ export default function Sidebar() {
             </button>
           </div>
         )}
+        {activePanel === 'tunnels' && (
+          <div className="flex items-center gap-0.5">
+            <button
+              onClick={handleNewTunnelRule}
+              className="p-1 rounded-md text-text3 hover:text-text2 hover:bg-bg-hover transition-colors"
+              title="新建规则"
+            >
+              <IconPlus size={15} />
+            </button>
+            <button
+              onClick={() => refreshTunnelStatus()}
+              className="p-1 rounded-md text-text3 hover:text-text2 hover:bg-bg-hover transition-colors"
+              title="刷新状态"
+              disabled={tunnelLoading}
+            >
+              <IconRefresh size={15} className={tunnelLoading ? 'animate-spin' : ''} />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Panel Content */}
       <div className="flex-1 overflow-y-auto p-3">
-        <SidebarContent panel={activePanel} onEditConnection={handleEditConnection} />
+        <SidebarContent panel={activePanel} onEditConnection={handleEditConnection} onEditTunnelRule={handleEditTunnelRule} />
       </div>
 
       {/* Resize Handle */}
@@ -129,6 +179,20 @@ export default function Sidebar() {
       {showBatchDialog && (
         <BatchExecDialog onClose={() => setShowBatchDialog(false)} />
       )}
+
+      {/* 新建分组弹窗 */}
+      {showNewGroupDialog && (
+        <NewGroupDialog onClose={() => setShowNewGroupDialog(false)} />
+      )}
+
+      {/* 端口转发规则表单 */}
+      {showTunnelForm && (
+        <TunnelForm
+          initial={editingTunnelRule}
+          onSave={handleTunnelFormClose}
+          onCancel={handleTunnelFormClose}
+        />
+      )}
     </aside>
   );
 }
@@ -147,7 +211,7 @@ function panelTitle(panel: string): string {
   }
 }
 
-function SidebarContent({ panel, onEditConnection }: { panel: string; onEditConnection: (conn: ConnectionConfig) => void }) {
+function SidebarContent({ panel, onEditConnection, onEditTunnelRule }: { panel: string; onEditConnection: (conn: ConnectionConfig) => void; onEditTunnelRule: (rule: PortForwardRule) => void }) {
   switch (panel) {
     case 'connections':
       return <ConnectionPanel onEditConnection={onEditConnection} />;
@@ -162,7 +226,7 @@ function SidebarContent({ panel, onEditConnection }: { panel: string; onEditConn
     case 'snapshots':
       return <SnapshotPanel />;
     case 'tunnels':
-      return <TunnelPanel />;
+      return <TunnelPanel onEditRule={onEditTunnelRule} />;
     case 'settings':
       return <SettingsPanel />;
     default:
@@ -171,7 +235,7 @@ function SidebarContent({ panel, onEditConnection }: { panel: string; onEditConn
 }
 
 function ConnectionPanel({ onEditConnection }: { onEditConnection: (conn: ConnectionConfig) => void }) {
-  const { removeConnection, addGroup } = useConnectionStore();
+  const { removeConnection } = useConnectionStore();
   const showToast = useToastStore((s) => s.show);
 
   async function handleConnect(conn: ConnectionConfig) {
@@ -188,35 +252,85 @@ function ConnectionPanel({ onEditConnection }: { onEditConnection: (conn: Connec
     }
   }
 
-  async function handleNewGroup() {
-    const name = window.prompt('输入分组名称');
-    if (!name?.trim()) return;
+  return (
+    <ConnectionList
+      onConnect={handleConnect}
+      onEdit={onEditConnection}
+      onDelete={handleDelete}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// NewGroupDialog — 新建分组弹窗
+// ---------------------------------------------------------------------------
+
+function NewGroupDialog({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState('');
+  const addGroup = useConnectionStore((s) => s.addGroup);
+  const showToast = useToastStore((s) => s.show);
+
+  async function handleSubmit() {
+    if (!name.trim()) return;
     try {
       await addGroup({ id: crypto.randomUUID(), name: name.trim(), collapsed: false });
+      onClose();
     } catch (err) {
       showToast({ type: 'error', message: `创建分组失败: ${err}` });
     }
   }
 
   return (
-    <div className="space-y-2">
-      {/* 新建分组按钮 */}
-      <div className="flex items-center justify-end">
-        <button
-          onClick={handleNewGroup}
-          className="p-1.5 rounded-md text-text3 hover:text-text2 hover:bg-bg-hover transition-colors"
-          title="新建分组"
-        >
-          <IconFolderPlus size={15} />
-        </button>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        className="bg-bg-surface border border-border rounded-lg w-[360px] flex flex-col overflow-hidden"
+        style={{ boxShadow: 'var(--shadow-modal)' }}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border shrink-0">
+          <h2 className="text-sm font-medium text-text">新建分组</h2>
+          <button
+            onClick={onClose}
+            className="p-1 rounded-md hover:bg-bg-hover text-text3 hover:text-text transition-colors"
+          >
+            <IconX size={16} />
+          </button>
+        </div>
+        {/* Body */}
+        <div className="p-5 space-y-4">
+          <div>
+            <label className="block text-xs text-text2 mb-1.5">分组名称</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleSubmit(); }}
+              placeholder="输入分组名称..."
+              className="form-input py-1.5 text-xs w-full"
+              autoFocus
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              onClick={onClose}
+              className="px-3 py-1.5 text-xs rounded-md text-text2 hover:bg-bg-hover transition-colors"
+            >
+              取消
+            </button>
+            <button
+              onClick={handleSubmit}
+              disabled={!name.trim()}
+              className="px-3 py-1.5 text-xs rounded-md bg-primary text-white hover:bg-primary-hover
+                disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              创建
+            </button>
+          </div>
+        </div>
       </div>
-
-      {/* Connection list */}
-      <ConnectionList
-        onConnect={handleConnect}
-        onEdit={onEditConnection}
-        onDelete={handleDelete}
-      />
     </div>
   );
 }

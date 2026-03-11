@@ -565,7 +565,7 @@ async fn exec_command(
     handle: &client::Handle<SshClientHandler>,
     cmd: &str,
 ) -> ExecResult {
-    let channel = match handle.channel_open_session().await {
+    let mut channel = match handle.channel_open_session().await {
         Ok(ch) => ch,
         Err(e) => {
             return ExecResult {
@@ -584,25 +584,29 @@ async fn exec_command(
         };
     }
 
-    // 收集输出
+    // 通过 ChannelMsg 收集 stdout / stderr / exit_status
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let exit_code: i32 = -1;
+    let mut exit_code: i32 = -1;
 
-    let mut stream = channel.into_stream();
-    use tokio::io::AsyncReadExt;
-
-    let mut buf = [0u8; 4096];
     loop {
-        match stream.read(&mut buf).await {
-            Ok(0) => break,
-            Ok(n) => {
-                stdout.extend_from_slice(&buf[..n]);
+        let Some(msg) = channel.wait().await else {
+            break;
+        };
+        match msg {
+            russh::ChannelMsg::Data { ref data } => {
+                stdout.extend_from_slice(data);
             }
-            Err(e) => {
-                stderr.extend_from_slice(format!("read error: {e}").as_bytes());
-                break;
+            russh::ChannelMsg::ExtendedData { ref data, ext } => {
+                // ext == 1 是 SSH 协议定义的 stderr
+                if ext == 1 {
+                    stderr.extend_from_slice(data);
+                }
             }
+            russh::ChannelMsg::ExitStatus { exit_status } => {
+                exit_code = exit_status as i32;
+            }
+            _ => {}
         }
     }
 
