@@ -82,7 +82,6 @@ export default function UploadConflictDialog({
                 type="checkbox"
                 checked={applyAll}
                 onChange={(e) => setApplyAll(e.target.checked)}
-                className="accent-primary"
               />
               对剩余 {remaining} 个冲突应用相同操作
             </label>

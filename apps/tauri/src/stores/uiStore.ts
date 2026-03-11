@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type PanelId = 'connections' | 'terminal' | 'ai' | 'docker' | 'snippets' | 'batch' | 'monitor' | 'snapshots' | 'tunnels' | 'settings';
+export type PanelId = 'connections' | 'ai' | 'docker' | 'snippets' | 'monitor' | 'snapshots' | 'tunnels' | 'settings';
 
 interface UiStore {
   activePanel: PanelId;
@@ -17,7 +17,7 @@ interface UiStore {
 }
 
 export const useUiStore = create<UiStore>((set, get) => ({
-  activePanel: 'terminal',
+  activePanel: 'connections',
   sidebarWidth: 280,
   sidebarVisible: true,
   showConnectionForm: false,

@@ -3,8 +3,8 @@ import { useUiStore } from '../../stores/uiStore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useToastStore } from '../../stores/toastStore';
 import { type ConnectionConfig } from '../../lib/tauri';
-import { openConnectionSession, openLocalTerminal } from '../../lib/sessionActions';
-import { IconPlus, IconFolderPlus } from '../../lib/icons';
+import { openConnectionSession } from '../../lib/sessionActions';
+import { IconPlus, IconFolderPlus, IconBatch, IconX } from '../../lib/icons';
 import ConnectionForm from '../connection/ConnectionForm';
 import ConnectionList from '../connection/ConnectionList';
 import AiPanel from '../ai/AiPanel';
@@ -21,6 +21,26 @@ export default function Sidebar() {
   const dragging = useRef(false);
   const startX = useRef(0);
   const startWidth = useRef(0);
+
+  // 连接表单 & 批量执行弹窗状态（提升到 Sidebar 层级）
+  const [showConnForm, setShowConnForm] = useState(false);
+  const [editingConn, setEditingConn] = useState<ConnectionConfig | null>(null);
+  const [showBatchDialog, setShowBatchDialog] = useState(false);
+
+  const handleNewConnection = useCallback(() => {
+    setEditingConn(null);
+    setShowConnForm(true);
+  }, []);
+
+  const handleEditConnection = useCallback((conn: ConnectionConfig) => {
+    setEditingConn(conn);
+    setShowConnForm(true);
+  }, []);
+
+  const handleFormClose = useCallback(() => {
+    setShowConnForm(false);
+    setEditingConn(null);
+  }, []);
 
   const onMouseDown = useCallback(
     (e: React.MouseEvent) => {
@@ -64,11 +84,29 @@ export default function Sidebar() {
         <span className="text-text2 text-sm font-medium uppercase tracking-wider">
           {panelTitle(activePanel)}
         </span>
+        {activePanel === 'connections' && (
+          <div className="flex items-center gap-0.5">
+            <button
+              onClick={() => setShowBatchDialog(true)}
+              className="p-1 rounded-md text-text3 hover:text-text2 hover:bg-bg-hover transition-colors"
+              title="批量执行"
+            >
+              <IconBatch size={15} />
+            </button>
+            <button
+              onClick={handleNewConnection}
+              className="p-1 rounded-md text-text3 hover:text-text2 hover:bg-bg-hover transition-colors"
+              title="新建连接"
+            >
+              <IconPlus size={15} />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Panel Content */}
       <div className="flex-1 overflow-y-auto p-3">
-        <SidebarContent panel={activePanel} />
+        <SidebarContent panel={activePanel} onEditConnection={handleEditConnection} />
       </div>
 
       {/* Resize Handle */}
@@ -76,18 +114,31 @@ export default function Sidebar() {
         onMouseDown={onMouseDown}
         className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-primary/40 transition-colors"
       />
+
+      {/* 新建/编辑连接表单 */}
+      {showConnForm && (
+        <ConnectionForm
+          mode={editingConn ? 'edit' : 'create'}
+          initial={editingConn}
+          onSave={handleFormClose}
+          onCancel={handleFormClose}
+        />
+      )}
+
+      {/* 批量执行弹窗 */}
+      {showBatchDialog && (
+        <BatchExecDialog onClose={() => setShowBatchDialog(false)} />
+      )}
     </aside>
   );
 }
 
 function panelTitle(panel: string): string {
   switch (panel) {
-    case 'connections': return '连接';
-    case 'terminal':    return '终端';
+    case 'connections': return '连接管理';
     case 'ai':          return 'AI 助手';
     case 'docker':      return 'Docker';
     case 'snippets':    return '命令片段';
-    case 'batch':       return '批量执行';
     case 'monitor':     return '实时监控';
     case 'snapshots':   return '快照对比';
     case 'tunnels':     return '端口转发';
@@ -96,20 +147,16 @@ function panelTitle(panel: string): string {
   }
 }
 
-function SidebarContent({ panel }: { panel: string }) {
+function SidebarContent({ panel, onEditConnection }: { panel: string; onEditConnection: (conn: ConnectionConfig) => void }) {
   switch (panel) {
     case 'connections':
-      return <ConnectionPanel />;
-    case 'terminal':
-      return <TerminalPanel />;
+      return <ConnectionPanel onEditConnection={onEditConnection} />;
     case 'ai':
       return <AiPanel />;
     case 'docker':
       return <DockerPanel />;
     case 'snippets':
       return <SnippetPanel />;
-    case 'batch':
-      return <BatchExecPanel />;
     case 'monitor':
       return <MonitorPanel />;
     case 'snapshots':
@@ -123,35 +170,12 @@ function SidebarContent({ panel }: { panel: string }) {
   }
 }
 
-function TerminalPanel() {
-  return (
-    <div className="space-y-2">
-      <button
-        onClick={() => { void openLocalTerminal(); }}
-        className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm
-          bg-bg-hover/50 hover:bg-bg-hover text-text2 hover:text-text
-          transition-colors duration-fast"
-      >
-        <IconPlus size={14} />
-        <span>新建本地终端</span>
-      </button>
-    </div>
-  );
-}
-
-function ConnectionPanel() {
-  const [showForm, setShowForm] = useState(false);
-  const [editingConn, setEditingConn] = useState<ConnectionConfig | null>(null);
+function ConnectionPanel({ onEditConnection }: { onEditConnection: (conn: ConnectionConfig) => void }) {
   const { removeConnection, addGroup } = useConnectionStore();
   const showToast = useToastStore((s) => s.show);
 
   async function handleConnect(conn: ConnectionConfig) {
     await openConnectionSession(conn);
-  }
-
-  function handleEdit(conn: ConnectionConfig) {
-    setEditingConn(conn);
-    setShowForm(true);
   }
 
   async function handleDelete(conn: ConnectionConfig) {
@@ -162,11 +186,6 @@ function ConnectionPanel() {
     } catch (err) {
       showToast({ type: 'error', message: `删除失败: ${err}` });
     }
-  }
-
-  function handleSave() {
-    setShowForm(false);
-    setEditingConn(null);
   }
 
   async function handleNewGroup() {
@@ -181,16 +200,8 @@ function ConnectionPanel() {
 
   return (
     <div className="space-y-2">
-      {/* Action buttons */}
-      <div className="flex items-center gap-1">
-        <button
-          onClick={() => { setEditingConn(null); setShowForm(true); }}
-          className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs
-            bg-primary/10 hover:bg-primary/20 text-primary transition-colors"
-        >
-          <IconPlus size={13} />
-          新建连接
-        </button>
+      {/* 新建分组按钮 */}
+      <div className="flex items-center justify-end">
         <button
           onClick={handleNewGroup}
           className="p-1.5 rounded-md text-text3 hover:text-text2 hover:bg-bg-hover transition-colors"
@@ -203,19 +214,42 @@ function ConnectionPanel() {
       {/* Connection list */}
       <ConnectionList
         onConnect={handleConnect}
-        onEdit={handleEdit}
+        onEdit={onEditConnection}
         onDelete={handleDelete}
       />
+    </div>
+  );
+}
 
-      {/* Connection form dialog */}
-      {showForm && (
-        <ConnectionForm
-          mode={editingConn ? 'edit' : 'create'}
-          initial={editingConn}
-          onSave={handleSave}
-          onCancel={() => { setShowForm(false); setEditingConn(null); }}
-        />
-      )}
+// ---------------------------------------------------------------------------
+// BatchExecDialog — 将批量执行以弹窗形式展示
+// ---------------------------------------------------------------------------
+
+function BatchExecDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        className="bg-bg-surface border border-border rounded-lg w-[500px] max-h-[80vh] flex flex-col overflow-hidden"
+        style={{ boxShadow: 'var(--shadow-modal)' }}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border shrink-0">
+          <h2 className="text-sm font-medium text-text">批量执行</h2>
+          <button
+            onClick={onClose}
+            className="p-1 rounded-md hover:bg-bg-hover text-text3 hover:text-text transition-colors"
+          >
+            <IconX size={16} />
+          </button>
+        </div>
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-3">
+          <BatchExecPanel />
+        </div>
+      </div>
     </div>
   );
 }

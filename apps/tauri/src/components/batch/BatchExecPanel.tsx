@@ -59,7 +59,7 @@ export default function BatchExecPanel() {
 
   if (sshSessions.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center gap-3 py-12 -mx-3 -mt-3">
+      <div className="flex flex-col items-center justify-center gap-3 py-12">
         <IconBatch size={32} className="text-text3" />
         <p className="text-xs text-text3">没有已连接的 SSH 会话</p>
       </div>
@@ -67,14 +67,8 @@ export default function BatchExecPanel() {
   }
 
   return (
-    <div className="flex flex-col h-full -mx-3 -mt-3">
-      <div className="px-3 pt-3 pb-2 border-b border-border">
-        <h3 className="text-xs font-semibold text-text2 uppercase tracking-wider">
-          批量执行
-        </h3>
-      </div>
-
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+    <div className="flex flex-col h-full">
+      <div className="flex-1 space-y-3">
         {/* 服务器列表 */}
         <div className="space-y-1">
           <div className="flex items-center justify-between">
@@ -96,7 +90,6 @@ export default function BatchExecPanel() {
                 type="checkbox"
                 checked={selected.has(s.id)}
                 onChange={() => toggleSelect(s.id)}
-                className="accent-primary"
               />
               <span className="text-xs text-text">{s.name}</span>
               <span className="text-[10px] text-text3 ml-auto">{s.protocol.toUpperCase()}</span>
@@ -112,7 +105,7 @@ export default function BatchExecPanel() {
             onChange={(e) => setCommand(e.target.value)}
             placeholder="输入要执行的命令..."
             rows={3}
-            className="w-full px-2 py-1.5 text-xs text-text bg-bg-hover/50 border border-border
+            className="w-full px-2 py-1.5 text-xs text-white bg-black border border-border
               rounded-md resize-none outline-none focus:border-primary/50 font-mono"
           />
         </div>

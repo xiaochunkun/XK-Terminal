@@ -1,7 +1,8 @@
 import { useState, useCallback } from 'react';
-import { api, type ConnectionConfig } from '../../lib/tauri';
+import { api, type ConnectionConfig, type Tunnel } from '../../lib/tauri';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useToastStore } from '../../stores/toastStore';
+import { openLocalTerminal } from '../../lib/sessionActions';
 import {
   IconX,
   IconCheckCircle,
@@ -9,6 +10,8 @@ import {
   IconLock,
   IconFileKey,
   IconFolder,
+  IconConnSSH,
+  IconConnLocal,
   IconConnTelnet,
   IconConnRDP,
   IconConnVNC,
@@ -27,14 +30,15 @@ export interface ConnectionFormProps {
 }
 
 type AuthType = 'password' | 'key';
-type ProtocolType = 'ssh' | 'ftp' | 'telnet' | 'rdp' | 'vnc';
+type ProtocolType = 'ssh' | 'telnet' | 'local' | 'rdp' | 'vnc' | 'ftp';
 
 const DEFAULT_PORTS: Record<ProtocolType, number> = {
   ssh: 22,
-  ftp: 21,
   telnet: 23,
+  local: 0,
   rdp: 3389,
   vnc: 5900,
+  ftp: 21,
 };
 
 const TAG_COLORS = [
@@ -64,7 +68,7 @@ export default function ConnectionForm({
 
   // Form state
   const [protocol, setProtocol] = useState<ProtocolType>(
-    (['ssh', 'ftp', 'telnet', 'rdp', 'vnc'].includes(initial?.protocol ?? '') 
+    (['ssh', 'ftp', 'telnet', 'local', 'rdp', 'vnc'].includes(initial?.protocol ?? '') 
       ? initial!.protocol as ProtocolType 
       : 'ssh'),
   );
@@ -85,21 +89,21 @@ export default function ConnectionForm({
   const [saving, setSaving] = useState(false);
 
   // Jump host state
-  const [jumpEnabled, setJumpEnabled] = useState(!!initial?.jump_host);
   const [jumpHost, setJumpHost] = useState(initial?.jump_host?.host ?? '');
   const [jumpPort, setJumpPort] = useState(initial?.jump_host?.port ?? 22);
   const [jumpUsername, setJumpUsername] = useState(initial?.jump_host?.username ?? '');
-  const [jumpAuthType, setJumpAuthType] = useState<AuthType>(
-    initial?.jump_host?.auth_ref?.endsWith('_key') ? 'key' : 'password',
-  );
   const [jumpPassword, setJumpPassword] = useState('');
-  const [jumpKeyPath, setJumpKeyPath] = useState('');
-  const [jumpPassphrase, setJumpPassphrase] = useState('');
   const [jumpExpanded, setJumpExpanded] = useState(!!initial?.jump_host);
+
+  // SSH tunnel state
+  const [tunnels, setTunnels] = useState<Tunnel[]>(initial?.tunnels ?? []);
+  const [tunnelExpanded, setTunnelExpanded] = useState((initial?.tunnels ?? []).length > 0);
+
   const [forwardAgent, setForwardAgent] = useState(initial?.forward_agent ?? false);
   const [useTls, setUseTls] = useState(initial?.use_tls ?? false);
 
   const connId = initial?.id ?? crypto.randomUUID();
+  const isLocal = protocol === 'local';
 
   // 切换协议时调整默认端口和认证方式
   const handleProtocolChange = useCallback((p: ProtocolType) => {
@@ -111,7 +115,6 @@ export default function ConnectionForm({
   const buildConfig = useCallback((): ConnectionConfig => {
     const now = Date.now();
     const authSuffix = authType === 'key' ? '_key' : '_pwd';
-    const jumpAuthSuffix = jumpAuthType === 'key' ? '_jump_key' : '_jump_pwd';
     return {
       id: connId,
       name: name.trim() || `${username}@${host}`,
@@ -122,20 +125,20 @@ export default function ConnectionForm({
       auth_ref: `${connId}${authSuffix}`,
       group_id: groupId || null,
       tag_color: tagColor,
-      jump_host: (jumpEnabled && protocol === 'ssh' && jumpHost.trim()) ? {
+      jump_host: (protocol === 'ssh' && jumpHost.trim()) ? {
         host: jumpHost.trim(),
         port: jumpPort,
         username: jumpUsername.trim(),
         auth: { type: 'None' },
-        auth_ref: `${connId}${jumpAuthSuffix}`,
+        auth_ref: `${connId}_jump_pwd`,
       } : null,
-      tunnels: [],
+      tunnels: protocol === 'ssh' ? tunnels : [],
       forward_agent: protocol === 'ssh' ? forwardAgent : false,
       use_tls: protocol === 'ftp' ? useTls : false,
       created_at: initial?.created_at ?? now,
       updated_at: now,
     };
-  }, [connId, name, host, port, username, authType, groupId, tagColor, initial, protocol, jumpEnabled, jumpHost, jumpPort, jumpUsername, jumpAuthType, forwardAgent, useTls]);
+  }, [connId, name, host, port, username, authType, groupId, tagColor, initial, protocol, jumpHost, jumpPort, jumpUsername, tunnels, forwardAgent, useTls]);
 
   const getSecretValue = (): string => {
     if (authType === 'password') return password;
@@ -146,19 +149,17 @@ export default function ConnectionForm({
   const needsUsername = protocol === 'ssh';
   const needsAuth = protocol === 'ssh' || protocol === 'ftp' || protocol === 'telnet';
   const isValid =
-    host.trim().length > 0 &&
+    isLocal ||
+    (host.trim().length > 0 &&
     port > 0 &&
     port <= 65535 &&
     (!needsUsername || username.trim().length > 0) &&
     (!needsAuth ||
       (authType === 'password'
         ? password.length > 0 || mode === 'edit' || protocol === 'ftp' || protocol === 'telnet'
-        : keyPath.trim().length > 0));
+        : keyPath.trim().length > 0)));
 
-  const getJumpSecretValue = (): string => {
-    if (jumpAuthType === 'password') return jumpPassword;
-    return JSON.stringify({ private_key_path: jumpKeyPath, passphrase: jumpPassphrase || null });
-  };
+  const getJumpSecretValue = (): string => jumpPassword;
 
   async function handleTest() {
     if (!isValid) return;
@@ -177,15 +178,7 @@ export default function ConnectionForm({
       }
       // 跳板机直传认证信息
       if (config.jump_host) {
-        if (jumpAuthType === 'password') {
-          config.jump_host.auth = { type: 'Password', password: jumpPassword };
-        } else {
-          config.jump_host.auth = {
-            type: 'Key',
-            private_key_path: jumpKeyPath,
-            passphrase: jumpPassphrase || undefined,
-          };
-        }
+        config.jump_host.auth = { type: 'Password', password: jumpPassword };
       }
       await api.testConnection(config);
       setTestResult('success');
@@ -200,6 +193,11 @@ export default function ConnectionForm({
 
   async function handleSave() {
     if (!isValid) return;
+    if (isLocal) {
+      await openLocalTerminal();
+      onSave({} as ConnectionConfig);
+      return;
+    }
     setSaving(true);
     try {
       const config = buildConfig();
@@ -210,9 +208,7 @@ export default function ConnectionForm({
 
       // Jump host secret
       const jumpSecret = getJumpSecretValue();
-      const hasJumpSecret = jumpEnabled && (
-        jumpAuthType === 'password' ? jumpPassword.length > 0 : jumpKeyPath.trim().length > 0
-      );
+      const hasJumpSecret = jumpHost.trim().length > 0 && jumpPassword.length > 0;
 
       if (mode === 'create') {
         await useConnectionStore.getState().addConnection(config, hasNewSecret ? secret : undefined, hasJumpSecret ? jumpSecret : undefined);
@@ -246,7 +242,7 @@ export default function ConnectionForm({
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
           <h2 className="text-sm font-medium text-text">
             {mode === 'create'
-              ? `新建 ${protocol.toUpperCase()} 连接`
+              ? (isLocal ? '新建本地终端' : `新建 ${protocol.toUpperCase()} 连接`)
               : '编辑连接'}
           </h2>
           <button
@@ -260,25 +256,25 @@ export default function ConnectionForm({
         {/* Form Body */}
         <div className="px-5 py-4 space-y-4">
           {/* Protocol */}
-          <Field label="协议">
+          <Field label="连接类型">
             <div className="flex gap-1 flex-wrap">
               <AuthTab
                 active={protocol === 'ssh'}
-                icon={<IconLock size={14} />}
+                icon={<IconConnSSH size={14} />}
                 label="SSH"
                 onClick={() => handleProtocolChange('ssh')}
-              />
-              <AuthTab
-                active={protocol === 'ftp'}
-                icon={<IconFolder size={14} />}
-                label="FTP"
-                onClick={() => handleProtocolChange('ftp')}
               />
               <AuthTab
                 active={protocol === 'telnet'}
                 icon={<IconConnTelnet size={14} />}
                 label="Telnet"
                 onClick={() => handleProtocolChange('telnet')}
+              />
+              <AuthTab
+                active={protocol === 'local'}
+                icon={<IconConnLocal size={14} />}
+                label="本地终端"
+                onClick={() => handleProtocolChange('local')}
               />
               <AuthTab
                 active={protocol === 'rdp'}
@@ -292,60 +288,69 @@ export default function ConnectionForm({
                 label="VNC"
                 onClick={() => handleProtocolChange('vnc')}
               />
+              <AuthTab
+                active={protocol === 'ftp'}
+                icon={<IconFolder size={14} />}
+                label="FTP"
+                onClick={() => handleProtocolChange('ftp')}
+              />
             </div>
           </Field>
 
-          {/* Name */}
-          <Field label="连接名称" optional>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="例: 生产服务器"
-              className="form-input"
-            />
-          </Field>
+          {/* 本地终端无需填写连接信息 */}
+          {!isLocal && (
+            <>
+              {/* Name */}
+              <Field label="连接名称" optional>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="例: 生产服务器"
+                  className="form-input"
+                />
+              </Field>
 
-          {/* Host + Port */}
-          <div className="flex gap-3">
-            <Field label="主机" className="flex-1">
-              <input
-                type="text"
-                value={host}
-                onChange={(e) => setHost(e.target.value)}
-                placeholder="192.168.1.1 或 example.com"
-                className="form-input"
-              />
-            </Field>
-            <Field label="端口" className="w-20">
-              <input
-                type="number"
-                value={port}
-                onChange={(e) => setPort(Number(e.target.value) || DEFAULT_PORTS[protocol])}
-                min={1}
-                max={65535}
-                className="form-input"
-              />
-            </Field>
-          </div>
+              {/* Host + Port */}
+              <div className="flex gap-3">
+                <Field label="主机" className="flex-1">
+                  <input
+                    type="text"
+                    value={host}
+                    onChange={(e) => setHost(e.target.value)}
+                    placeholder="192.168.1.1 或 example.com"
+                    className="form-input"
+                  />
+                </Field>
+                <Field label="端口" className="w-20">
+                  <input
+                    type="number"
+                    value={port}
+                    onChange={(e) => setPort(Number(e.target.value) || DEFAULT_PORTS[protocol])}
+                    min={1}
+                    max={65535}
+                    className="form-input"
+                  />
+                </Field>
+              </div>
 
-          {/* Username (hidden for VNC) */}
-          {protocol !== 'vnc' && (
-            <Field label="用户名" optional={protocol !== 'ssh'}>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder={
-                  protocol === 'ftp' ? '留空则匿名登录'
-                    : protocol === 'telnet' ? '自动登录用户名（可选）'
-                    : protocol === 'rdp' ? '远程桌面用户名（可选）'
-                    : 'root'
-                }
-                className="form-input"
-              />
-            </Field>
-          )}
+              {/* Username (hidden for VNC) */}
+              {protocol !== 'vnc' && (
+                <Field label="用户名" optional={protocol !== 'ssh'}>
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder={
+                      protocol === 'ftp' ? '留空则匿名登录'
+                        : protocol === 'telnet' ? '自动登录用户名（可选）'
+                        : protocol === 'rdp' ? '远程桌面用户名（可选）'
+                        : 'root'
+                    }
+                    className="form-input"
+                  />
+                </Field>
+              )}
 
           {/* Auth Type Tabs (SSH / FTP / Telnet only) */}
           {needsAuth && (
@@ -407,7 +412,6 @@ export default function ConnectionForm({
                 type="checkbox"
                 checked={useTls}
                 onChange={(e) => setUseTls(e.target.checked)}
-                className="accent-primary"
               />
               启用 TLS 加密（FTPS）
             </label>
@@ -420,50 +424,34 @@ export default function ConnectionForm({
                 type="checkbox"
                 checked={forwardAgent}
                 onChange={(e) => setForwardAgent(e.target.checked)}
-                className="accent-primary"
               />
               转发 SSH Agent（-A）
             </label>
           )}
 
-          {/* Jump Host (SSH only) */}
+          {/* ▶ 跳板机 (可选) */}
           {protocol === 'ssh' && (
-            <div className="border border-border rounded-md overflow-hidden">
+            <div>
               <button
                 type="button"
-                onClick={() => {
-                  setJumpExpanded(!jumpExpanded);
-                  if (!jumpEnabled) setJumpEnabled(true);
-                }}
-                className="flex items-center justify-between w-full px-3 py-2 text-xs text-text2 hover:bg-bg-hover/50 transition-colors"
+                onClick={() => setJumpExpanded(!jumpExpanded)}
+                className="flex items-center gap-1.5 text-xs text-text2 hover:text-text transition-colors"
               >
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={jumpEnabled}
-                    onChange={(e) => {
-                      e.stopPropagation();
-                      setJumpEnabled(e.target.checked);
-                      if (e.target.checked) setJumpExpanded(true);
-                    }}
-                    className="accent-primary"
-                  />
-                  <span>跳板机（ProxyJump）</span>
-                </div>
                 <IconChevronDown
-                  size={14}
-                  className={`transition-transform ${jumpExpanded ? 'rotate-180' : ''}`}
+                  size={12}
+                  className={`transition-transform ${jumpExpanded ? '' : '-rotate-90'}`}
                 />
+                跳板机 (可选)
               </button>
-              {jumpExpanded && jumpEnabled && (
-                <div className="px-3 pb-3 pt-1 space-y-3 border-t border-border">
+              {jumpExpanded && (
+                <div className="mt-2 border border-border rounded-md px-3 py-3 space-y-3">
                   <div className="flex gap-3">
                     <Field label="跳板机主机" className="flex-1">
                       <input
                         type="text"
                         value={jumpHost}
                         onChange={(e) => setJumpHost(e.target.value)}
-                        placeholder="jump.example.com"
+                        placeholder="10.0.0.1"
                         className="form-input"
                       />
                     </Field>
@@ -487,48 +475,99 @@ export default function ConnectionForm({
                       className="form-input"
                     />
                   </Field>
-                  <Field label="认证方式">
-                    <div className="flex gap-1 mb-2">
-                      <AuthTab
-                        active={jumpAuthType === 'password'}
-                        icon={<IconLock size={14} />}
-                        label="密码"
-                        onClick={() => setJumpAuthType('password')}
-                      />
-                      <AuthTab
-                        active={jumpAuthType === 'key'}
-                        icon={<IconFileKey size={14} />}
-                        label="密钥"
-                        onClick={() => setJumpAuthType('key')}
-                      />
-                    </div>
-                    {jumpAuthType === 'password' ? (
-                      <input
-                        type="password"
-                        value={jumpPassword}
-                        onChange={(e) => setJumpPassword(e.target.value)}
-                        placeholder={mode === 'edit' ? '留空则保持原密码' : '输入密码'}
-                        className="form-input"
-                      />
-                    ) : (
-                      <div className="space-y-2">
-                        <input
-                          type="text"
-                          value={jumpKeyPath}
-                          onChange={(e) => setJumpKeyPath(e.target.value)}
-                          placeholder="私钥路径"
-                          className="form-input"
-                        />
-                        <input
-                          type="password"
-                          value={jumpPassphrase}
-                          onChange={(e) => setJumpPassphrase(e.target.value)}
-                          placeholder="密钥口令（可选）"
-                          className="form-input"
-                        />
-                      </div>
-                    )}
+                  <Field label="密码">
+                    <input
+                      type="password"
+                      value={jumpPassword}
+                      onChange={(e) => setJumpPassword(e.target.value)}
+                      placeholder={mode === 'edit' ? '留空则保持原密码' : '跳板机密码'}
+                      className="form-input"
+                    />
                   </Field>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ▶ SSH 隧道 (可选) */}
+          {protocol === 'ssh' && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setTunnelExpanded(!tunnelExpanded)}
+                className="flex items-center gap-1.5 text-xs text-text2 hover:text-text transition-colors"
+              >
+                <IconChevronDown
+                  size={12}
+                  className={`transition-transform ${tunnelExpanded ? '' : '-rotate-90'}`}
+                />
+                SSH 隧道 (可选)
+              </button>
+              {tunnelExpanded && (
+                <div className="mt-2 border border-border rounded-md px-3 py-3 space-y-2">
+                  {tunnels.map((t, i) => (
+                    <div key={i} className="flex items-center gap-1.5">
+                      <select
+                        value={t.direction}
+                        onChange={(e) => {
+                          const dir = e.target.value as Tunnel['direction'];
+                          setTunnels(tunnels.map((tt, ii) => ii === i ? { ...tt, direction: dir } : tt));
+                        }}
+                        className="form-input w-16 text-[11px] px-1 py-1"
+                      >
+                        <option value="LocalForward">本地</option>
+                        <option value="RemoteForward">远程</option>
+                      </select>
+                      <input
+                        type="number"
+                        value={t.local_port || ''}
+                        onChange={(e) => {
+                          const v = Number(e.target.value) || 0;
+                          setTunnels(tunnels.map((tt, ii) => ii === i ? { ...tt, local_port: v } : tt));
+                        }}
+                        placeholder="本地端口"
+                        min={1}
+                        max={65535}
+                        className="form-input w-[72px] text-[11px] px-1.5 py-1"
+                      />
+                      <span className="text-text3 text-xs shrink-0">→</span>
+                      <input
+                        type="text"
+                        value={t.remote_host}
+                        onChange={(e) => {
+                          setTunnels(tunnels.map((tt, ii) => ii === i ? { ...tt, remote_host: e.target.value } : tt));
+                        }}
+                        placeholder="127.0.0.1"
+                        className="form-input flex-1 min-w-0 text-[11px] px-1.5 py-1"
+                      />
+                      <input
+                        type="number"
+                        value={t.remote_port || ''}
+                        onChange={(e) => {
+                          const v = Number(e.target.value) || 0;
+                          setTunnels(tunnels.map((tt, ii) => ii === i ? { ...tt, remote_port: v } : tt));
+                        }}
+                        placeholder="远程端口"
+                        min={1}
+                        max={65535}
+                        className="form-input w-[72px] text-[11px] px-1.5 py-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setTunnels(tunnels.filter((_, ii) => ii !== i))}
+                        className="shrink-0 p-0.5 rounded text-danger/60 hover:text-danger hover:bg-danger/10 transition-colors"
+                      >
+                        <IconX size={13} />
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setTunnels([...tunnels, { local_port: 0, remote_host: '127.0.0.1', remote_port: 0, direction: 'LocalForward' }])}
+                    className="flex items-center gap-1 text-[11px] text-primary hover:text-primary/80 transition-colors mt-1"
+                  >
+                    + 添加隧道
+                  </button>
                 </div>
               )}
             </div>
@@ -567,12 +606,14 @@ export default function ConnectionForm({
               ))}
             </div>
           </Field>
+            </>
+          )}
         </div>
 
         {/* Footer */}
         <div className="flex items-center justify-between px-5 py-3 border-t border-border">
           {/* Test Connection (SSH / FTP only) */}
-          {(protocol === 'ssh' || protocol === 'ftp') ? (
+          {!isLocal && (protocol === 'ssh' || protocol === 'ftp') ? (
             <button
               onClick={handleTest}
               disabled={!isValid || testing}
@@ -606,7 +647,7 @@ export default function ConnectionForm({
                 bg-primary hover:bg-primary/90
                 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
-              {saving ? '保存中...' : mode === 'create' ? '创建' : '保存'}
+              {saving ? '保存中...' : isLocal ? '打开终端' : mode === 'create' ? '创建' : '保存'}
             </button>
           </div>
         </div>

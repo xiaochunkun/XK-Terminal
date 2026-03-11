@@ -310,7 +310,6 @@ export default function TunnelForm({ initial, onSave, onCancel }: TunnelFormProp
                 type="checkbox"
                 checked={autoStart}
                 onChange={(e) => setAutoStart(e.target.checked)}
-                className="accent-primary"
               />
               应用启动时自动开启
             </label>
@@ -319,7 +318,6 @@ export default function TunnelForm({ initial, onSave, onCancel }: TunnelFormProp
                 type="checkbox"
                 checked={enabled}
                 onChange={(e) => setEnabled(e.target.checked)}
-                className="accent-primary"
               />
               启用
             </label>

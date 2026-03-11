@@ -80,7 +80,7 @@ export default function SnapshotPanel() {
                   type="checkbox"
                   checked={selectedIds.has(snap.id)}
                   onChange={() => toggleSelect(snap.id)}
-                  className="accent-primary shrink-0"
+                  className="shrink-0"
                 />
                 <div className="flex-1 min-w-0">
                   <div className="text-xs text-text font-medium truncate">{snap.host}</div>

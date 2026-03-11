@@ -115,7 +115,6 @@ export default function ChmodDialog({
                         type="checkbox"
                         checked={matrix[ri][pi]}
                         onChange={() => toggleBit(ri, pi)}
-                        className="accent-primary"
                       />
                     </td>
                   ))}
