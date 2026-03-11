@@ -141,15 +141,29 @@ pub async fn transfer_cancel(
 #[tauri::command]
 pub async fn file_download(
     state: State<'_, Arc<Mutex<SessionManager>>>,
+    control_map: State<'_, TransferControlMap>,
     id: SessionId,
     remote_path: String,
     local_path: String,
+    transfer_id: String,
 ) -> Result<(), String> {
+    let control = Arc::new(TransferControl::new());
+    {
+        let mut map = control_map.lock().map_err(|e| e.to_string())?;
+        map.insert(transfer_id.clone(), control.clone());
+    }
     let local = PathBuf::from(&local_path);
     let mgr = state.lock().await;
-    mgr.file_download(&id, &remote_path, &local)
+    let result = mgr
+        .file_download(&id, &remote_path, &local, control)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    // 清理控制句柄
+    {
+        let mut map = control_map.lock().map_err(|e| e.to_string())?;
+        map.remove(&transfer_id);
+    }
+    result
 }
 
 /// 读取远程文件内容（文本）

@@ -99,6 +99,17 @@ pub trait FileManager: Send + Sync {
     ) -> Result<()> {
         self.upload_bytes(data, remote).await
     }
+    /// 分块下载（支持暂停/取消控制 + 进度回调）
+    /// 默认实现忽略 control，直接调用 download
+    async fn download_with_control(
+        &self,
+        remote: &str,
+        local: &Path,
+        _control: Arc<TransferControl>,
+        _progress: mpsc::Sender<(u64, u64)>,
+    ) -> Result<()> {
+        self.download(remote, local).await
+    }
     async fn read_file(&self, path: &str) -> Result<String>;
     async fn write_file(&self, path: &str, content: &str) -> Result<()>;
     async fn chmod(&self, path: &str, mode: u32) -> Result<()>;

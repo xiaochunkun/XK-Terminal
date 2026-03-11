@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use russh_sftp::client::SftpSession;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, Mutex};
 use tracing::debug;
 
@@ -236,6 +236,67 @@ impl FileManager for SftpFileManager {
             .map_err(|e| XkError::SftpError {
                 reason: format!("flush remote {remote}: {e}"),
             })?;
+        Ok(())
+    }
+
+    async fn download_with_control(
+        &self,
+        remote: &str,
+        local: &Path,
+        control: Arc<TransferControl>,
+        progress: mpsc::Sender<(u64, u64)>,
+    ) -> Result<()> {
+        const CHUNK_SIZE: usize = 256 * 1024; // 256 KB
+
+        let sftp = self.sftp.lock().await;
+
+        // 获取文件大小
+        let total = sftp
+            .metadata(remote)
+            .await
+            .ok()
+            .and_then(|m| m.size)
+            .unwrap_or(0);
+
+        // 打开远程文件
+        let mut remote_file = sftp.open(remote).await.map_err(|e| XkError::SftpError {
+            reason: format!("open remote {remote}: {e}"),
+        })?;
+
+        // 释放 sftp 锁（File 内部持有独立 channel，不需要锁）
+        drop(sftp);
+
+        // 创建本地文件
+        let mut local_file = tokio::fs::File::create(local)
+            .await
+            .map_err(|e| XkError::Io(format!("create local {}: {e}", local.display())))?;
+
+        let mut buf = vec![0u8; CHUNK_SIZE];
+        let mut offset: u64 = 0;
+
+        loop {
+            if control.check_point().await {
+                return Err(XkError::TransferCancelled);
+            }
+
+            let n = remote_file.read(&mut buf).await.map_err(|e| XkError::SftpError {
+                reason: format!("read remote {remote}: {e}"),
+            })?;
+            if n == 0 {
+                break;
+            }
+
+            local_file.write_all(&buf[..n]).await.map_err(|e| {
+                XkError::Io(format!("write local {}: {e}", local.display()))
+            })?;
+            offset += n as u64;
+            let _ = progress.try_send((offset, total));
+        }
+
+        local_file.flush().await.map_err(|e| {
+            XkError::Io(format!("flush local {}: {e}", local.display()))
+        })?;
+
         Ok(())
     }
 

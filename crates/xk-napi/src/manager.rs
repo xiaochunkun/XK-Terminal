@@ -393,10 +393,12 @@ impl NapiSessionManager {
         local_path: String,
     ) -> napi::Result<()> {
         let mgr = self.inner.lock().await;
+        let control = std::sync::Arc::new(xk_protocol::TransferControl::new());
         mgr.file_download(
             &session_id,
             &remote_path,
             std::path::Path::new(&local_path),
+            control,
         )
         .await
         .to_napi()

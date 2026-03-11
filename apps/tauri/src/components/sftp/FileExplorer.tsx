@@ -320,7 +320,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
             bytesTotal: entry.size,
             startedAt: Date.now(),
           });
-          await api.fileDownload(sessionId, entry.path, localPath);
+          await api.fileDownload(sessionId, entry.path, localPath, tid);
           // 检查是否已被用户取消
           const cur = useTransferStore.getState().transfers[sessionId]?.find((t) => t.id === tid);
           if (cur?.status !== 'error') {

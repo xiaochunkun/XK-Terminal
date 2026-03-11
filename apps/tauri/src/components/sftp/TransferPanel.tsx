@@ -127,15 +127,13 @@ function TransferRow({
     prevStatusRef.current = item.status;
   }, [item.status, hasBytesTotal]);
 
-  // ── 有效百分比：真实进度与模拟进度混合 ──
-  // 真实进度在 0%〜100% 之间（不含两端）时有意义（FTP 场景）
-  // SFTP 缓冲会导致 realPct 瞬间跳到 100%，此时用模拟值
+  // ── 有效百分比：优先使用真实进度，无真实进度时回退到模拟值 ──
   const effectivePct = useCallback(() => {
     if (flashDone) return 100;
     if (!hasBytesTotal) return 0;
     const realPct = Math.round((item.bytesDone ?? 0) / (item.bytesTotal ?? 1) * 100);
     const hasGradualProgress = realPct > 0 && realPct < 100;
-    return hasGradualProgress ? Math.max(realPct, simPct) : simPct;
+    return hasGradualProgress ? realPct : simPct;
   }, [flashDone, hasBytesTotal, item.bytesDone, item.bytesTotal, simPct])();
 
   // ── 速度计算 ──

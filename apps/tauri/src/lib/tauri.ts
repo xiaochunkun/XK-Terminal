@@ -296,8 +296,8 @@ export const api = {
     invoke<void>('transfer_cancel', { transferId }),
 
   /** 下载远程文件到本地 */
-  fileDownload: (id: SessionId, remotePath: string, localPath: string) =>
-    invoke<void>('file_download', { id, remotePath, localPath }),
+  fileDownload: (id: SessionId, remotePath: string, localPath: string, transferId: string) =>
+    invoke<void>('file_download', { id, remotePath, localPath, transferId }),
 
   /** 读取远程文件内容（文本） */
   fileRead: (id: SessionId, path: string) =>

@@ -158,6 +158,64 @@ impl FileManager for FtpFileManager {
         Ok(())
     }
 
+    async fn download_with_control(
+        &self,
+        remote: &str,
+        local: &Path,
+        control: Arc<TransferControl>,
+        progress: mpsc::Sender<(u64, u64)>,
+    ) -> Result<()> {
+        const CHUNK_SIZE: usize = 256 * 1024;
+
+        let mut ftp = self.ftp.lock().await;
+        let total = ftp.size(remote).await.map(|s| s as u64).unwrap_or(0);
+        let mut stream = ftp
+            .retr_as_stream(remote)
+            .await
+            .map_err(|e| XkError::FtpError {
+                reason: format!("retr {remote}: {e}"),
+            })?;
+
+        let mut local_file = tokio::fs::File::create(local)
+            .await
+            .map_err(|e| XkError::Io(format!("create local {}: {e}", local.display())))?;
+
+        let mut buf = vec![0u8; CHUNK_SIZE];
+        let mut offset: u64 = 0;
+
+        loop {
+            if control.check_point().await {
+                let _ = ftp.finalize_retr_stream(stream).await;
+                return Err(XkError::TransferCancelled);
+            }
+
+            let n = stream
+                .read(&mut buf)
+                .await
+                .map_err(|e| XkError::Io(format!("read stream {remote}: {e}")))?;
+            if n == 0 {
+                break;
+            }
+
+            tokio::io::AsyncWriteExt::write_all(&mut local_file, &buf[..n])
+                .await
+                .map_err(|e| XkError::Io(format!("write local {}: {e}", local.display())))?;
+            offset += n as u64;
+            let _ = progress.try_send((offset, total));
+        }
+
+        ftp.finalize_retr_stream(stream)
+            .await
+            .map_err(|e| XkError::FtpError {
+                reason: format!("finalize retr {remote}: {e}"),
+            })?;
+        tokio::io::AsyncWriteExt::flush(&mut local_file)
+            .await
+            .map_err(|e| XkError::Io(format!("flush local {}: {e}", local.display())))?;
+
+        Ok(())
+    }
+
     async fn read_file(&self, path: &str) -> Result<String> {
         let data = self.read_remote_bytes(path).await?;
         Ok(String::from_utf8_lossy(&data).to_string())

@@ -351,14 +351,23 @@ impl SessionManager {
         result
     }
 
-    pub async fn file_download(&self, id: &str, remote: &str, local: &Path) -> Result<()> {
+    pub async fn file_download(
+        &self,
+        id: &str,
+        remote: &str,
+        local: &Path,
+        control: Arc<TransferControl>,
+    ) -> Result<()> {
         let file_name = remote
             .rsplit('/')
             .next()
             .unwrap_or(remote)
             .to_string();
 
-        // 发送开始事件（bytes_total=0 因为此时还不知道远程文件大小）
+        // 下载到 .part 临时文件，完成后改名
+        let temp_path = PathBuf::from(format!("{}.part", local.display()));
+
+        // 发送开始事件
         let _ = self
             .event_tx
             .send(SessionEvent::TransferProgress {
@@ -371,24 +380,67 @@ impl SessionManager {
             })
             .await;
 
-        let result = self.get_file_manager(id)?.download(remote, local).await;
+        // 进度中继通道：下载实现产生 (bytes_done, bytes_total) → relay 任务转发为 SessionEvent
+        let (progress_tx, mut progress_rx) = mpsc::channel::<(u64, u64)>(64);
+        let event_tx = self.event_tx.clone();
+        let sid = id.to_string();
+        let fname = file_name.clone();
+        let relay = tokio::spawn(async move {
+            while let Some((done, total)) = progress_rx.recv().await {
+                let _ = event_tx
+                    .send(SessionEvent::TransferProgress {
+                        session_id: sid.clone(),
+                        file_name: fname.clone(),
+                        files_done: 0,
+                        files_total: 1,
+                        bytes_done: done,
+                        bytes_total: total,
+                    })
+                    .await;
+            }
+        });
 
-        // 下载完成后发送完成事件
-        let done_bytes = tokio::fs::metadata(local)
-            .await
-            .map(|m| m.len())
-            .unwrap_or(0);
-        let _ = self
-            .event_tx
-            .send(SessionEvent::TransferProgress {
-                session_id: id.to_string(),
-                file_name,
-                files_done: 1,
-                files_total: 1,
-                bytes_done: done_bytes,
-                bytes_total: done_bytes,
-            })
+        let fm = self.get_file_manager(id)?;
+        let result = fm
+            .download_with_control(remote, &temp_path, control.clone(), progress_tx)
             .await;
+
+        // 等待 relay 任务排干剩余事件
+        let _ = relay.await;
+
+        match &result {
+            Ok(()) if !control.is_cancelled() => {
+                // 成功：删除旧文件（Windows rename 不会自动覆盖）后改名
+                let _ = tokio::fs::remove_file(local).await;
+                tokio::fs::rename(&temp_path, local)
+                    .await
+                    .map_err(|e| XkError::Io(format!("rename temp file: {e}")))?;
+
+                let done_bytes = tokio::fs::metadata(local)
+                    .await
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                let _ = self
+                    .event_tx
+                    .send(SessionEvent::TransferProgress {
+                        session_id: id.to_string(),
+                        file_name,
+                        files_done: 1,
+                        files_total: 1,
+                        bytes_done: done_bytes,
+                        bytes_total: done_bytes,
+                    })
+                    .await;
+            }
+            _ if control.is_cancelled() => {
+                // 取消：删除临时文件
+                let _ = tokio::fs::remove_file(&temp_path).await;
+            }
+            _ => {
+                // 出错：保留 .part 文件（可作为将来续传基础）
+                info!(path = %temp_path.display(), "keeping .part file for potential resume");
+            }
+        }
 
         result
     }
