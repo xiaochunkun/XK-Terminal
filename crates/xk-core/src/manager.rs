@@ -830,20 +830,8 @@ impl SessionManager {
 
     /// 启动端口转发隧道
     pub async fn start_tunnel(&mut self, rule: &PortForwardRule) -> Result<TunnelId> {
-        // 收集活跃 SSH 会话信息供 resolve_ssh_ref 使用
-        let session_refs: HashMap<String, (Protocol, Option<SshClientRef>)> = self
-            .sessions
-            .iter()
-            .map(|(id, h)| {
-                (
-                    id.clone(),
-                    (h.protocol.clone(), h.ssh_client_ref.clone()),
-                )
-            })
-            .collect();
-
         let ssh_ref =
-            tunnel::resolve_ssh_ref(&rule.transport, &session_refs, self.secrets.as_ref()).await?;
+            tunnel::resolve_ssh_ref(&rule.transport, self.storage.as_ref(), self.secrets.as_ref()).await?;
         self.tunnel_manager.start(rule, ssh_ref).await
     }
 

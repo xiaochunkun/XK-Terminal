@@ -114,10 +114,11 @@ export default function TunnelList({ onEdit }: TunnelListProps) {
               className={`shrink-0 w-9 h-5 rounded-full transition-colors duration-200 relative
                 ${active ? 'bg-green-500' : 'bg-text3/30'}`}
               title={active ? '停止' : '启动'}
+              aria-pressed={active}
             >
               <span
-                className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform duration-200
-                  ${active ? 'translate-x-4' : 'translate-x-0.5'}`}
+                className={`absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform duration-200
+                  ${active ? 'translate-x-4' : 'translate-x-0'}`}
               />
             </button>
 

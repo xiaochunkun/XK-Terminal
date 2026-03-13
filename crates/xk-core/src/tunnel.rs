@@ -14,8 +14,8 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use xk_protocol::{
-    ConnectionConfig, PortForwardRule, Protocol, Result, TunnelDirection, TunnelState,
-    TunnelTransport, XkError,
+    AuthMethod, ConnectionConfig, PortForwardRule, Protocol, Result, TunnelDirection,
+    TunnelState, TunnelTransport, XkError,
 };
 use xk_ssh::{SshClientRef, SshSession};
 
@@ -403,23 +403,33 @@ async fn handle_socks5(
 /// 根据 TunnelTransport 获取（或创建）SSH 客户端引用
 pub async fn resolve_ssh_ref(
     transport: &TunnelTransport,
-    sessions: &HashMap<String, (Protocol, Option<SshClientRef>)>,
+    storage: &xk_storage::StorageService,
     secrets: &dyn xk_storage::SecretStore,
 ) -> Result<SshClientRef> {
     match transport {
         TunnelTransport::ExistingConnection { connection_id } => {
-            // 在活跃会话中查找匹配的 SSH 会话
-            if let Some((protocol, Some(ref client_ref))) = sessions.get(connection_id) {
-                if *protocol == Protocol::Ssh {
-                    return Ok(client_ref.clone());
-                }
+            let mut config = storage
+                .load_connections()?
+                .into_iter()
+                .find(|conn| conn.id == *connection_id)
+                .ok_or_else(|| {
+                    XkError::Other(format!(
+                        "saved SSH connection not found for connection_id: {connection_id}"
+                    ))
+                })?;
+
+            if config.protocol != Protocol::Ssh {
                 return Err(XkError::Other(format!(
-                    "session {connection_id} is not SSH (protocol: {protocol:?})"
+                    "connection {connection_id} is not SSH (protocol: {:?})",
+                    config.protocol
                 )));
             }
-            Err(XkError::Other(format!(
-                "no active SSH session found for connection_id: {connection_id}"
-            )))
+
+            resolve_tunnel_ssh_auth(&mut config, secrets)?;
+            resolve_tunnel_jump_host_auth(&mut config, secrets)?;
+
+            let label = format!("tunnel-existing-{connection_id}");
+            SshSession::connect_handle_only(&config, &label, None, None).await
         }
         TunnelTransport::Standalone {
             host,
@@ -448,7 +458,8 @@ pub async fn resolve_ssh_ref(
             };
 
             // 解析认证凭据（从 SecretStore）
-            resolve_standalone_auth(&mut config, secrets)?;
+            resolve_tunnel_ssh_auth(&mut config, secrets)?;
+            resolve_tunnel_jump_host_auth(&mut config, secrets)?;
 
             let label = format!("tunnel-standalone-{host}:{port}");
             SshSession::connect_handle_only(&config, &label, None, None).await
@@ -456,8 +467,8 @@ pub async fn resolve_ssh_ref(
     }
 }
 
-/// 解析 Standalone 隧道的认证凭据
-fn resolve_standalone_auth(
+/// 解析隧道 SSH 认证凭据
+fn resolve_tunnel_ssh_auth(
     config: &mut ConnectionConfig,
     secrets: &dyn xk_storage::SecretStore,
 ) -> Result<()> {
@@ -468,13 +479,83 @@ fn resolve_standalone_auth(
     {
         return Ok(());
     }
+    let is_key_auth = auth_ref.ends_with("_key");
+
     match secrets.get(auth_ref.to_string())? {
         Some(secret_value) => {
-            config.auth_ref = format!("password:{}", secret_value);
+            if is_key_auth {
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&secret_value) {
+                    let path = parsed["private_key_path"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string();
+                    let passphrase = parsed["passphrase"].as_str();
+                    config.auth_ref = match passphrase {
+                        Some(pp) => format!("key:{}:{}", path, pp),
+                        None => format!("key:{}", path),
+                    };
+                } else {
+                    config.auth_ref = format!("key:{}", secret_value);
+                }
+            } else {
+                config.auth_ref = format!("password:{}", secret_value);
+            }
             Ok(())
         }
         None => Err(XkError::SecretStoreError {
             reason: format!("credential not found for tunnel auth key: {}", auth_ref),
+        }),
+    }
+}
+
+/// 解析隧道跳板机认证凭据
+fn resolve_tunnel_jump_host_auth(
+    config: &mut ConnectionConfig,
+    secrets: &dyn xk_storage::SecretStore,
+) -> Result<()> {
+    let jump = match config.jump_host.as_mut() {
+        Some(jump) => jump,
+        None => return Ok(()),
+    };
+
+    let auth_ref = &jump.auth_ref;
+    if auth_ref.is_empty() {
+        return Ok(());
+    }
+    if matches!(&jump.auth, AuthMethod::Password { .. } | AuthMethod::Key { .. }) {
+        return Ok(());
+    }
+
+    let is_key_auth = auth_ref.ends_with("_key");
+
+    match secrets.get(auth_ref.to_string())? {
+        Some(secret_value) => {
+            if is_key_auth {
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&secret_value) {
+                    let path = parsed["private_key_path"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string();
+                    let passphrase = parsed["passphrase"].as_str().map(|s| s.to_string());
+                    jump.auth = AuthMethod::Key {
+                        private_key_path: path,
+                        passphrase,
+                    };
+                } else {
+                    jump.auth = AuthMethod::Key {
+                        private_key_path: secret_value,
+                        passphrase: None,
+                    };
+                }
+            } else {
+                jump.auth = AuthMethod::Password {
+                    password: secret_value,
+                };
+            }
+            Ok(())
+        }
+        None => Err(XkError::SecretStoreError {
+            reason: format!("jump host credential not found for tunnel auth key: {}", auth_ref),
         }),
     }
 }
