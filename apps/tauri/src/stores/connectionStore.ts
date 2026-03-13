@@ -17,6 +17,8 @@ interface ConnectionStore {
   removeGroup: (id: string) => Promise<void>;
   toggleGroupCollapse: (id: string) => void;
 
+  moveConnectionToGroup: (connId: string, targetGroupId: string | null) => Promise<void>;
+
   getRecentConnections: (limit: number) => ConnectionConfig[];
 }
 
@@ -114,6 +116,16 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
     set({ groups: newGroups });
     // 异步持久化，不阻塞 UI
     api.saveGroups(newGroups).catch(() => {});
+  },
+
+  moveConnectionToGroup: async (connId, targetGroupId) => {
+    const conn = get().connections.find((c) => c.id === connId);
+    if (!conn || conn.group_id === targetGroupId) return;
+    const updated = { ...conn, group_id: targetGroupId };
+    await api.saveConnection(updated);
+    set((s) => ({
+      connections: s.connections.map((c) => (c.id === connId ? updated : c)),
+    }));
   },
 
   getRecentConnections: (limit) => {

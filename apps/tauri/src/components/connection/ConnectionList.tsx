@@ -17,6 +17,8 @@ import {
   type IconProps,
 } from '../../lib/icons';
 
+const DRAG_TYPE = 'application/x-connection-id';
+
 const protocolIcon: Record<string, React.ComponentType<IconProps>> = {
   ssh: IconConnSSH,
   ftp: IconConnFTP,
@@ -55,9 +57,11 @@ export default function ConnectionList({
   const connections = useConnectionStore((s) => s.connections);
   const groups = useConnectionStore((s) => s.groups);
   const toggleGroupCollapse = useConnectionStore((s) => s.toggleGroupCollapse);
+  const moveConnectionToGroup = useConnectionStore((s) => s.moveConnectionToGroup);
   const sessions = useSessionStore((s) => s.sessions);
 
   const [search, setSearch] = useState('');
+  const [dragOverGroupId, setDragOverGroupId] = useState<string | null | undefined>(undefined);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -110,6 +114,48 @@ export default function ConnectionList({
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const showToast = useToastStore((s) => s.show);
   const loadAll = useConnectionStore((s) => s.loadAll);
+
+  const handleDragStart = useCallback(
+    (e: React.DragEvent, conn: ConnectionConfig) => {
+      e.dataTransfer.setData(DRAG_TYPE, conn.id);
+      e.dataTransfer.effectAllowed = 'move';
+    },
+    [],
+  );
+
+  const handleDragOver = useCallback(
+    (e: React.DragEvent, groupId: string | null) => {
+      if (e.dataTransfer.types.includes(DRAG_TYPE)) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        setDragOverGroupId(groupId);
+      }
+    },
+    [],
+  );
+
+  const handleDragLeave = useCallback(() => {
+    setDragOverGroupId(undefined);
+  }, []);
+
+  const handleDrop = useCallback(
+    async (e: React.DragEvent, targetGroupId: string | null) => {
+      e.preventDefault();
+      setDragOverGroupId(undefined);
+      const connId = e.dataTransfer.getData(DRAG_TYPE);
+      if (!connId) return;
+      try {
+        await moveConnectionToGroup(connId, targetGroupId);
+      } catch (err) {
+        showToast({ type: 'error', message: `移动失败: ${err}` });
+      }
+    },
+    [moveConnectionToGroup, showToast],
+  );
+
+  const handleDragEnd = useCallback(() => {
+    setDragOverGroupId(undefined);
+  }, []);
 
   const handleExport = useCallback(async () => {
     try {
@@ -186,10 +232,15 @@ export default function ConnectionList({
           return (
             <GroupSection
               key={group.id}
+              groupId={group.id}
               name={group.name}
               collapsed={group.collapsed}
               onToggle={() => toggleGroupCollapse(group.id)}
               count={conns?.length ?? 0}
+              isDragOver={dragOverGroupId === group.id}
+              onDragOver={(e) => handleDragOver(e, group.id)}
+              onDragLeave={handleDragLeave}
+              onDrop={(e) => handleDrop(e, group.id)}
             >
               {conns?.map((conn) => (
                 <ConnectionItem
@@ -198,6 +249,8 @@ export default function ConnectionList({
                   active={hasActiveSession(conn.id)}
                   onConnect={() => onConnect(conn)}
                   onContextMenu={(e) => handleContextMenu(e, conn)}
+                  onDragStart={(e) => handleDragStart(e, conn)}
+                  onDragEnd={handleDragEnd}
                 />
               ))}
             </GroupSection>
@@ -210,9 +263,14 @@ export default function ConnectionList({
           if (ungrouped.length === 0) return null;
           return (
             <GroupSection
+              groupId={null}
               name="未分组"
               collapsed={false}
               count={ungrouped.length}
+              isDragOver={dragOverGroupId === null}
+              onDragOver={(e) => handleDragOver(e, null)}
+              onDragLeave={handleDragLeave}
+              onDrop={(e) => handleDrop(e, null)}
             >
               {ungrouped.map((conn) => (
                 <ConnectionItem
@@ -221,6 +279,8 @@ export default function ConnectionList({
                   active={hasActiveSession(conn.id)}
                   onConnect={() => onConnect(conn)}
                   onContextMenu={(e) => handleContextMenu(e, conn)}
+                  onDragStart={(e) => handleDragStart(e, conn)}
+                  onDragEnd={handleDragEnd}
                 />
               ))}
             </GroupSection>
@@ -265,20 +325,37 @@ export default function ConnectionList({
 // ---------------------------------------------------------------------------
 
 function GroupSection({
+  groupId: _groupId,
   name,
   collapsed,
   onToggle,
   count,
+  isDragOver,
+  onDragOver,
+  onDragLeave,
+  onDrop,
   children,
 }: {
+  groupId: string | null;
   name: string;
   collapsed: boolean;
   onToggle?: () => void;
   count: number;
+  isDragOver?: boolean;
+  onDragOver?: (e: React.DragEvent) => void;
+  onDragLeave?: () => void;
+  onDrop?: (e: React.DragEvent) => void;
   children?: React.ReactNode;
 }) {
   return (
-    <div>
+    <div
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+      className={`rounded-md transition-colors ${
+        isDragOver ? 'bg-primary/10 ring-1 ring-primary/30' : ''
+      }`}
+    >
       <button
         onClick={onToggle}
         className="w-full flex items-center gap-1.5 px-1.5 py-1 rounded-sm
@@ -307,20 +384,27 @@ function ConnectionItem({
   active,
   onConnect,
   onContextMenu,
+  onDragStart,
+  onDragEnd,
 }: {
   conn: ConnectionConfig;
   active: boolean;
   onConnect: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
+  onDragStart?: (e: React.DragEvent) => void;
+  onDragEnd?: () => void;
 }) {
   const color = TAG_COLORS[conn.tag_color ?? 0];
 
   return (
     <div
+      draggable
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onDoubleClick={onConnect}
       onContextMenu={onContextMenu}
       className="group flex items-center gap-2 px-2 py-1.5 rounded-md
-        cursor-pointer hover:bg-bg-hover/70 transition-colors"
+        cursor-grab active:cursor-grabbing hover:bg-bg-hover/70 transition-colors"
     >
       {/* Tag color dot */}
       <span
