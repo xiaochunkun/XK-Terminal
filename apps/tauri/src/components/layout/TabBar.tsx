@@ -57,24 +57,6 @@ export default function TabBar() {
   const showToast = useToastStore((s) => s.show);
   const broadcastShortcut = getDisplayShortcut(resolveShortcutBindings(shortcutOverrides).toggle_broadcast);
 
-  if (activePanel === 'settings') {
-    const section = getSettingsSection(settingsSection);
-    const SectionIcon = section.icon;
-
-    return (
-      <div
-        className="flex items-center justify-between shrink-0 bg-bg-deep border-b border-border px-4"
-        style={{ height: 'var(--titlebar-height)' }}
-      >
-        <div className="flex items-center gap-2">
-          <SectionIcon size={14} className="text-text2" />
-          <span className="text-sm font-medium text-text">{section.label}</span>
-        </div>
-        <span className="text-[11px] text-text3">主工作区正在显示详细设置内容</span>
-      </div>
-    );
-  }
-
   const handleClose = useCallback(
     (id: string) => {
       api.sessionDisconnect(id).catch(() => {});
@@ -187,6 +169,24 @@ export default function TabBar() {
     dragSrcId.current = null;
     setDragOverIdx(null);
   }, []);
+
+  if (activePanel === 'settings') {
+    const section = getSettingsSection(settingsSection);
+    const SectionIcon = section.icon;
+
+    return (
+      <div
+        className="flex items-center justify-between shrink-0 bg-bg-deep border-b border-border px-4"
+        style={{ height: 'var(--titlebar-height)' }}
+      >
+        <div className="flex items-center gap-2">
+          <SectionIcon size={14} className="text-text2" />
+          <span className="text-sm font-medium text-text">{section.label}</span>
+        </div>
+        <span className="text-[11px] text-text3">主工作区正在显示详细设置内容</span>
+      </div>
+    );
+  }
 
   if (tabOrder.length === 0) return null;
 

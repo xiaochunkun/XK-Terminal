@@ -55,9 +55,17 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   loadSettings: async () => {
     set({ loading: true });
     try {
-      const settings = await api.getSettings();
-      if (settings) {
-        set({ settings });
+      const raw = await api.getSettings();
+      if (raw) {
+        // 深度合并，防止后端缺少新增字段导致前端崩溃
+        const merged: AppSettings = {
+          ...DEFAULT_SETTINGS,
+          ...raw,
+          ai: { ...DEFAULT_AI_CONFIG, ...raw.ai },
+          shortcut_overrides: raw.shortcut_overrides ?? {},
+          ai_tool_approval_denylist: raw.ai_tool_approval_denylist ?? DEFAULT_AI_TOOL_APPROVAL_DENYLIST,
+        };
+        set({ settings: merged });
       }
     } catch {
       // use default settings
