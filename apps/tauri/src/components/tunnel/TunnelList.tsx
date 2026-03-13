@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { useTunnelStore } from '../../stores/tunnelStore';
 import { IconEdit, IconTrash } from '../../lib/icons';
 import type { PortForwardRule, TunnelInfo } from '../../lib/tauri';
+import ConfirmDialog from '../shared/ConfirmDialog';
 
 interface TunnelListProps {
   onEdit: (rule: PortForwardRule) => void;
@@ -40,6 +42,7 @@ export default function TunnelList({ onEdit }: TunnelListProps) {
   const startTunnel = useTunnelStore((s) => s.startTunnel);
   const stopTunnel = useTunnelStore((s) => s.stopTunnel);
   const deleteRule = useTunnelStore((s) => s.deleteRule);
+  const [pendingDeleteRule, setPendingDeleteRule] = useState<PortForwardRule | null>(null);
 
   if (rules.length === 0) {
     return (
@@ -70,22 +73,26 @@ export default function TunnelList({ onEdit }: TunnelListProps) {
   }
 
   async function handleDelete(rule: PortForwardRule) {
-    if (!window.confirm(`确定删除隧道规则「${rule.name}」？`)) return;
+    setPendingDeleteRule(rule);
+  }
+
+  async function confirmDelete(rule: PortForwardRule) {
     await deleteRule(rule.id);
   }
 
   return (
-    <div className="space-y-1">
-      {rules.map((rule) => {
-        const rt = findRuntime(rule.id);
-        const active = isActive(rule.id);
+    <>
+      <div className="space-y-1">
+        {rules.map((rule) => {
+          const rt = findRuntime(rule.id);
+          const active = isActive(rule.id);
 
-        return (
-          <div
-            key={rule.id}
-            className="group flex items-center gap-2 px-2 py-2 rounded-md
+          return (
+            <div
+              key={rule.id}
+              className="group flex items-center gap-2 px-2 py-2 rounded-md
               hover:bg-bg-hover/60 transition-colors duration-fast"
-          >
+            >
             {/* Status light */}
             <span
               className={`shrink-0 w-2 h-2 rounded-full ${stateColor(rt?.state)}`}
@@ -139,9 +146,24 @@ export default function TunnelList({ onEdit }: TunnelListProps) {
                 <IconTrash size={13} />
               </button>
             </div>
-          </div>
-        );
-      })}
-    </div>
+            </div>
+          );
+        })}
+      </div>
+      {pendingDeleteRule && (
+        <ConfirmDialog
+          title="删除隧道规则"
+          message={`确定删除隧道规则「${pendingDeleteRule.name}」？`}
+          confirmLabel="删除"
+          danger
+          onConfirm={() => {
+            const rule = pendingDeleteRule;
+            setPendingDeleteRule(null);
+            void confirmDelete(rule);
+          }}
+          onCancel={() => setPendingDeleteRule(null)}
+        />
+      )}
+    </>
   );
 }

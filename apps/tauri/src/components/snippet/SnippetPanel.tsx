@@ -3,6 +3,7 @@ import { SNIPPETS, SNIPPET_CATEGORIES, type Snippet } from '../../data/snippetDa
 import { useSessionStore } from '../../stores/sessionStore';
 import { useToastStore } from '../../stores/toastStore';
 import { api } from '../../lib/tauri';
+import { writeClipboardText } from '../../lib/clipboard';
 import {
   IconSearch,
   IconPlay,
@@ -73,7 +74,7 @@ export default function SnippetPanel() {
   };
 
   const handleCopy = (cmd: string) => {
-    navigator.clipboard.writeText(cmd).then(() => {
+    writeClipboardText(cmd).then(() => {
       showToast({ type: 'success', message: '已复制到剪贴板' });
     }).catch(() => {});
   };

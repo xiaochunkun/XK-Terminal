@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useToastStore } from '../../stores/toastStore';
 import { api } from '../../lib/tauri';
+import { writeClipboardText } from '../../lib/clipboard';
 import {
   IconClose,
   IconConnLocal,
@@ -199,7 +200,7 @@ export default function TabBar() {
             label: '复制会话名称',
             icon: IconCopy,
             onClick: () => {
-              if (info) navigator.clipboard.writeText(info.name).catch(() => {});
+              if (info) writeClipboardText(info.name).catch(() => {});
             },
           },
           ...(canReconnect

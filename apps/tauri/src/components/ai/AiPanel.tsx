@@ -36,12 +36,15 @@ export default function AiPanel() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // SSH sessions available for AI tool use
+  // 可供 AI 工具使用的 SSH 会话
   const sshSessions = Object.values(sessions).filter(
     (s) => s.protocol === 'ssh' && s.state === 'connected',
   );
+  const hasSelectableSession = sshSessions.length > 0;
+  const selectedSessionValue =
+    (sessionId && sshSessions.some((s) => s.id === sessionId) ? sessionId : sshSessions[0]?.id) ?? '';
 
-  // Load settings + API key on mount
+  // 初始化设置和 API Key
   useEffect(() => {
     (async () => {
       try {
@@ -55,18 +58,21 @@ export default function AiPanel() {
     })();
   }, []);
 
-  // Auto-select first SSH session if none selected
+  // 只要存在可选 SSH 会话，就始终保持绑定到一个有效项
   useEffect(() => {
-    if (!sessionId && sshSessions.length > 0) {
+    if (sshSessions.length === 0) {
+      if (sessionId !== null) {
+        setSessionId(null);
+      }
+      return;
+    }
+
+    if (!sessionId || !sshSessions.some((s) => s.id === sessionId)) {
       setSessionId(sshSessions[0].id);
     }
-    // If selected session no longer exists, clear it
-    if (sessionId && !sessions[sessionId]) {
-      setSessionId(null);
-    }
-  }, [sessionId, sshSessions, sessions, setSessionId]);
+  }, [sessionId, sshSessions, setSessionId]);
 
-  // Auto-scroll to bottom on new messages
+  // 新消息出现时自动滚动到底部
   useEffect(() => {
     const el = scrollRef.current;
     if (el) {
@@ -112,13 +118,13 @@ export default function AiPanel() {
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border shrink-0">
         {/* Session selector */}
         <select
-          value={sessionId ?? ''}
+          value={selectedSessionValue}
           onChange={(e) => setSessionId(e.target.value || null)}
           className="flex-1 min-w-0 text-xs bg-bg-hover border border-border rounded px-2 py-1
             text-text2 focus:outline-none focus:border-primary truncate"
           title="关联 SSH 会话（用于执行命令）"
         >
-          <option value="">未关联会话</option>
+          {!hasSelectableSession && <option value="">未关联会话</option>}
           {sshSessions.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}

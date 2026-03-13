@@ -16,6 +16,7 @@ import UploadConflictDialog, { type ConflictAction, type ConflictRequest } from 
 import { useTransferStore, createTransferId } from '../../stores/transferStore';
 import { IconLoader, IconUpload } from '../../lib/icons';
 import ConfirmDialog from '../shared/ConfirmDialog';
+import TextInputDialog from '../shared/TextInputDialog';
 
 interface FileExplorerProps {
   sessionId: string;
@@ -37,6 +38,12 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
   const [conflictRemaining, setConflictRemaining] = useState(0);
   const applyAllRef = useRef<ConflictAction | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<string[] | null>(null);
+  const [createEntryDialog, setCreateEntryDialog] = useState<{
+    kind: 'folder' | 'file';
+    title: string;
+    label: string;
+    confirmLabel: string;
+  } | null>(null);
 
   // 用 ref 保持最新的 currentPath，避免闭包捕获旧值
   const currentPathRef = useRef(browser?.currentPath ?? '/');
@@ -223,35 +230,50 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
 
   // ----- 操作 handlers -----
 
-  const handleNewFolder = useCallback(async () => {
-    const name = window.prompt('新建文件夹名称：');
-    if (!name?.trim()) return;
-    const path = browser?.currentPath === '/'
-      ? `/${name.trim()}`
-      : `${browser?.currentPath}/${name.trim()}`;
+  const buildChildPath = useCallback((name: string) => {
+    const trimmedName = name.trim();
+    const currentPath = browser?.currentPath ?? '/';
+    return currentPath === '/'
+      ? `/${trimmedName}`
+      : `${currentPath}/${trimmedName}`;
+  }, [browser?.currentPath]);
+
+  const handleCreateEntry = useCallback(async (kind: 'folder' | 'file', name: string) => {
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+
+    const path = buildChildPath(trimmedName);
     try {
-      await api.fileMkdir(sessionId, path);
-      showToast({ type: 'success', message: `已创建文件夹: ${name.trim()}` });
+      if (kind === 'folder') {
+        await api.fileMkdir(sessionId, path);
+        showToast({ type: 'success', message: `已创建文件夹: ${trimmedName}` });
+      } else {
+        await api.fileWrite(sessionId, path, '');
+        showToast({ type: 'success', message: `已创建文件: ${trimmedName}` });
+      }
       await refresh(sessionId);
     } catch (err) {
       showToast({ type: 'error', message: `创建失败: ${err instanceof Error ? err.message : String(err)}` });
     }
-  }, [sessionId, browser?.currentPath, refresh, showToast]);
+  }, [buildChildPath, refresh, sessionId, showToast]);
+
+  const handleNewFolder = useCallback(async () => {
+    setCreateEntryDialog({
+      kind: 'folder',
+      title: '新建文件夹',
+      label: '文件夹名称',
+      confirmLabel: '创建',
+    });
+  }, []);
 
   const handleNewFile = useCallback(async () => {
-    const name = window.prompt('新建文件名称：');
-    if (!name?.trim()) return;
-    const path = browser?.currentPath === '/'
-      ? `/${name.trim()}`
-      : `${browser?.currentPath}/${name.trim()}`;
-    try {
-      await api.fileWrite(sessionId, path, '');
-      showToast({ type: 'success', message: `已创建文件: ${name.trim()}` });
-      await refresh(sessionId);
-    } catch (err) {
-      showToast({ type: 'error', message: `创建失败: ${err instanceof Error ? err.message : String(err)}` });
-    }
-  }, [sessionId, browser?.currentPath, refresh, showToast]);
+    setCreateEntryDialog({
+      kind: 'file',
+      title: '新建文件',
+      label: '文件名称',
+      confirmLabel: '创建',
+    });
+  }, []);
 
   const handleDelete = useCallback((paths?: string[]) => {
     const toDelete = paths ?? [...(browser?.selectedPaths ?? [])];
@@ -505,6 +527,20 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
             executeDelete(paths);
           }}
           onCancel={() => setDeleteConfirm(null)}
+        />
+      )}
+      {createEntryDialog && (
+        <TextInputDialog
+          title={createEntryDialog.title}
+          label={createEntryDialog.label}
+          placeholder={createEntryDialog.kind === 'folder' ? '输入文件夹名称...' : '输入文件名称...'}
+          confirmLabel={createEntryDialog.confirmLabel}
+          onConfirm={(value) => {
+            const dialog = createEntryDialog;
+            setCreateEntryDialog(null);
+            void handleCreateEntry(dialog.kind, value);
+          }}
+          onCancel={() => setCreateEntryDialog(null)}
         />
       )}
     </div>

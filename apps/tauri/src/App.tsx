@@ -6,6 +6,7 @@ import TabBar from './components/layout/TabBar';
 import ContentArea from './components/layout/ContentArea';
 import { useUiStore } from './stores/uiStore';
 import { useSessionEvents } from './hooks/useSession';
+import { useBrowserGuard } from './hooks/useBrowserGuard';
 import { useShortcuts } from './hooks/useShortcuts';
 import { useConnectionStore } from './stores/connectionStore';
 import { useTunnelStore } from './stores/tunnelStore';
@@ -38,6 +39,9 @@ function App() {
 
   // 全局监听 Tauri 事件桥接（PTY 输出、状态变更、会话关闭）
   useSessionEvents();
+
+  // 全局屏蔽浏览器默认行为，仅保留应用交互和 F12 调试
+  useBrowserGuard();
 
   // 全局键盘快捷键
   useShortcuts();

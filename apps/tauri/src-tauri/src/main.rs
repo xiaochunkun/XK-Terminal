@@ -60,6 +60,7 @@ fn main() {
     let transfer_control_map = new_transfer_control_map();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(manager)
         .manage(host_key_pending)                  // HostKeyPendingMap — 独立于 SessionManager 锁

@@ -4,6 +4,7 @@ import { api } from '../../lib/tauri';
 import { useToastStore } from '../../stores/toastStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { IconLoader, IconX } from '../../lib/icons';
+import ConfirmDialog from '../shared/ConfirmDialog';
 
 // ---------------------------------------------------------------------------
 // Language detection
@@ -82,6 +83,7 @@ export default function FileEditor({ sessionId, filePath, fileName, onClose }: F
   const [saving, setSaving] = useState(false);
   const [modified, setModified] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
 
   // 加载远程文件内容
@@ -127,8 +129,8 @@ export default function FileEditor({ sessionId, filePath, fileName, onClose }: F
   // 关闭前检查
   const handleClose = useCallback(() => {
     if (modified) {
-      const confirmed = window.confirm('文件有未保存的修改，确定关闭吗？');
-      if (!confirmed) return;
+      setCloseConfirmOpen(true);
+      return;
     }
     onClose();
   }, [modified, onClose]);
@@ -171,54 +173,68 @@ export default function FileEditor({ sessionId, filePath, fileName, onClose }: F
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* 标题栏 */}
-      <div className="flex items-center h-8 px-2 bg-bg-surface border-b border-border shrink-0 gap-2">
-        <span className="text-xs text-text2 truncate flex-1">
-          {filePath}
-          {modified && <span className="text-warning ml-1">●</span>}
-        </span>
-        <button
-          onClick={handleSave}
-          disabled={!modified || saving}
-          className={`text-xs px-2 py-0.5 rounded transition-colors
-            ${modified && !saving
-              ? 'bg-primary text-white hover:bg-primary/80'
-              : 'text-text3 cursor-not-allowed'
-            }`}
-        >
-          {saving ? '保存中...' : '保存'}
-        </button>
-        <button
-          onClick={handleClose}
-          className="text-text3 hover:text-text transition-colors p-0.5"
-          title="关闭编辑器"
-        >
-          <IconX size={14} />
-        </button>
-      </div>
+    <>
+      <div className="flex flex-col h-full">
+        {/* 标题栏 */}
+        <div className="flex items-center h-8 px-2 bg-bg-surface border-b border-border shrink-0 gap-2">
+          <span className="text-xs text-text2 truncate flex-1">
+            {filePath}
+            {modified && <span className="text-warning ml-1">●</span>}
+          </span>
+          <button
+            onClick={handleSave}
+            disabled={!modified || saving}
+            className={`text-xs px-2 py-0.5 rounded transition-colors
+              ${modified && !saving
+                ? 'bg-primary text-white hover:bg-primary/80'
+                : 'text-text3 cursor-not-allowed'
+              }`}
+          >
+            {saving ? '保存中...' : '保存'}
+          </button>
+          <button
+            onClick={handleClose}
+            className="text-text3 hover:text-text transition-colors p-0.5"
+            title="关闭编辑器"
+          >
+            <IconX size={14} />
+          </button>
+        </div>
 
-      {/* Monaco Editor */}
-      <div className="flex-1 min-h-0">
-        <Editor
-          height="100%"
-          defaultLanguage={detectLanguage(fileName)}
-          value={content ?? ''}
-          onChange={(val: string | undefined) => { setContent(val ?? ''); setModified(true); }}
-          onMount={handleEditorMount}
-          theme="vs-dark"
-          options={{
-            fontSize: useSettingsStore.getState().settings.font_size || 14,
-            fontFamily: 'Cascadia Code, JetBrains Mono, Consolas, monospace',
-            minimap: { enabled: false },
-            wordWrap: 'on',
-            scrollBeyondLastLine: false,
-            automaticLayout: true,
-            tabSize: 2,
-            renderWhitespace: 'selection',
-          }}
-        />
+        {/* Monaco Editor */}
+        <div className="flex-1 min-h-0">
+          <Editor
+            height="100%"
+            defaultLanguage={detectLanguage(fileName)}
+            value={content ?? ''}
+            onChange={(val: string | undefined) => { setContent(val ?? ''); setModified(true); }}
+            onMount={handleEditorMount}
+            theme="vs-dark"
+            options={{
+              fontSize: useSettingsStore.getState().settings.font_size || 14,
+              fontFamily: 'Cascadia Code, JetBrains Mono, Consolas, monospace',
+              minimap: { enabled: false },
+              wordWrap: 'on',
+              scrollBeyondLastLine: false,
+              automaticLayout: true,
+              tabSize: 2,
+              renderWhitespace: 'selection',
+            }}
+          />
+        </div>
       </div>
-    </div>
+      {closeConfirmOpen && (
+        <ConfirmDialog
+          title="关闭编辑器"
+          message="文件有未保存的修改，确定关闭吗？"
+          confirmLabel="关闭"
+          onConfirm={() => {
+            setCloseConfirmOpen(false);
+            onClose();
+          }}
+          onCancel={() => setCloseConfirmOpen(false)}
+        />
+      )}
+    </>
   );
 }

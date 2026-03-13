@@ -17,6 +17,7 @@ import MonitorPanel from '../monitor/MonitorPanel';
 import SnapshotPanel from '../snapshot/SnapshotPanel';
 import TunnelPanel from '../tunnel/TunnelPanel';
 import SettingsPanel from '../settings/SettingsPanel';
+import ConfirmDialog from '../shared/ConfirmDialog';
 
 export default function Sidebar() {
   const { activePanel, sidebarWidth, setSidebarWidth } = useUiStore();
@@ -237,13 +238,17 @@ function SidebarContent({ panel, onEditConnection, onEditTunnelRule }: { panel: 
 function ConnectionPanel({ onEditConnection }: { onEditConnection: (conn: ConnectionConfig) => void }) {
   const { removeConnection } = useConnectionStore();
   const showToast = useToastStore((s) => s.show);
+  const [pendingDeleteConn, setPendingDeleteConn] = useState<ConnectionConfig | null>(null);
 
   async function handleConnect(conn: ConnectionConfig) {
     await openConnectionSession(conn);
   }
 
   async function handleDelete(conn: ConnectionConfig) {
-    if (!window.confirm(`确定删除连接「${conn.name}」？`)) return;
+    setPendingDeleteConn(conn);
+  }
+
+  async function confirmDelete(conn: ConnectionConfig) {
     try {
       await removeConnection(conn.id);
       showToast({ type: 'info', message: `已删除「${conn.name}」` });
@@ -253,11 +258,27 @@ function ConnectionPanel({ onEditConnection }: { onEditConnection: (conn: Connec
   }
 
   return (
-    <ConnectionList
-      onConnect={handleConnect}
-      onEdit={onEditConnection}
-      onDelete={handleDelete}
-    />
+    <>
+      <ConnectionList
+        onConnect={handleConnect}
+        onEdit={onEditConnection}
+        onDelete={handleDelete}
+      />
+      {pendingDeleteConn && (
+        <ConfirmDialog
+          title="删除连接"
+          message={`确定删除连接「${pendingDeleteConn.name}」？`}
+          confirmLabel="删除"
+          danger
+          onConfirm={() => {
+            const conn = pendingDeleteConn;
+            setPendingDeleteConn(null);
+            void confirmDelete(conn);
+          }}
+          onCancel={() => setPendingDeleteConn(null)}
+        />
+      )}
+    </>
   );
 }
 
@@ -367,4 +388,3 @@ function BatchExecDialog({ onClose }: { onClose: () => void }) {
     </div>
   );
 }
-

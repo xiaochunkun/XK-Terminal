@@ -2,6 +2,7 @@ import { useState, useCallback, useMemo } from 'react';
 import { useSftpStore, type SortField } from '../../stores/sftpStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import type { FileEntry } from '../../lib/tauri';
+import { writeClipboardText } from '../../lib/clipboard';
 import {
   IconFolder,
   IconFileText,
@@ -225,7 +226,7 @@ export default function FileList({
       {
         label: '复制路径',
         icon: IconCopy,
-        onClick: () => navigator.clipboard.writeText(entry.path).catch(() => {}),
+        onClick: () => writeClipboardText(entry.path).catch(() => {}),
       },
       { label: '', onClick: () => {}, separator: true },
       {

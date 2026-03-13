@@ -4,6 +4,7 @@ import rehypeHighlight from 'rehype-highlight';
 import 'highlight.js/styles/github-dark.css';
 import { IconCopy, IconCheckCircle, IconChevronDown, IconChevronRight, IconTerminal } from '../../lib/icons';
 import type { UiChatMessage } from '../../stores/aiStore';
+import { writeClipboardText } from '../../lib/clipboard';
 
 interface ChatMessageProps {
   message: UiChatMessage;
@@ -177,7 +178,7 @@ function CopyButton({ getText }: { getText: () => string }) {
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(getText());
+      await writeClipboardText(getText());
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch { /* noop */ }
