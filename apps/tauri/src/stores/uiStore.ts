@@ -1,14 +1,17 @@
 import { create } from 'zustand';
 
 export type PanelId = 'connections' | 'ai' | 'docker' | 'snippets' | 'monitor' | 'snapshots' | 'tunnels' | 'settings';
+export type SettingsSectionId = 'overview' | 'terminal' | 'ai-provider' | 'ai-tools' | 'general' | 'about';
 
 interface UiStore {
   activePanel: PanelId;
+  settingsSection: SettingsSectionId;
   sidebarWidth: number;
   sidebarVisible: boolean;
   showConnectionForm: boolean;
   commandPaletteOpen: boolean;
   setActivePanel: (panel: PanelId) => void;
+  setSettingsSection: (section: SettingsSectionId) => void;
   setSidebarWidth: (width: number) => void;
   toggleSidebar: () => void;
   togglePanel: (panel: PanelId) => void;
@@ -18,12 +21,14 @@ interface UiStore {
 
 export const useUiStore = create<UiStore>((set, get) => ({
   activePanel: 'connections',
+  settingsSection: 'overview',
   sidebarWidth: 280,
   sidebarVisible: true,
   showConnectionForm: false,
   commandPaletteOpen: false,
 
   setActivePanel: (panel) => set({ activePanel: panel }),
+  setSettingsSection: (section) => set({ settingsSection: section }),
 
   setSidebarWidth: (width) =>
     set({ sidebarWidth: Math.max(200, Math.min(420, width)) }),

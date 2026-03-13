@@ -1,12 +1,14 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useSftpStore } from '../../stores/sftpStore';
+import { useUiStore } from '../../stores/uiStore';
 import TerminalPane from '../terminal/TerminalPane';
 import FileExplorer from '../sftp/FileExplorer';
 import FileEditor from '../sftp/FileEditor';
 import WelcomePage from '../shared/WelcomePage';
 import { IconTerminal, IconFolder } from '../../lib/icons';
 import type { FileEntry } from '../../lib/tauri';
+import SettingsWorkspace from '../settings/SettingsWorkspace';
 
 /** 正在编辑的文件信息 */
 interface EditingFile {
@@ -16,6 +18,7 @@ interface EditingFile {
 
 export default function ContentArea() {
   const { sessions, activeSessionId, tabOrder, toggleViewMode } = useSessionStore();
+  const activePanel = useUiStore((s) => s.activePanel);
 
   // 每个会话的当前编辑文件（sessionId → EditingFile | null）
   const [editingFiles, setEditingFiles] = useState<Record<string, EditingFile | null>>({});
@@ -50,6 +53,10 @@ export default function ContentArea() {
       if (!currentIds.has(id)) removeBrowser(id);
     }
   }, [tabOrder, removeBrowser]);
+
+  if (activePanel === 'settings') {
+    return <SettingsWorkspace />;
+  }
 
   if (tabOrder.length === 0) {
     return <WelcomePage />;

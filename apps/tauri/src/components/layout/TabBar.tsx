@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useToastStore } from '../../stores/toastStore';
+import { useUiStore } from '../../stores/uiStore';
 import { api } from '../../lib/tauri';
 import { writeClipboardText } from '../../lib/clipboard';
 import {
@@ -18,6 +19,7 @@ import {
   type IconProps,
 } from '../../lib/icons';
 import ContextMenu, { type ContextMenuItem } from '../shared/ContextMenu';
+import { getSettingsSection } from '../settings/settingsSections';
 
 const protocolIcon: Record<string, React.ComponentType<IconProps>> = {
   local: IconConnLocal,
@@ -29,6 +31,8 @@ const protocolIcon: Record<string, React.ComponentType<IconProps>> = {
 };
 
 export default function TabBar() {
+  const activePanel = useUiStore((s) => s.activePanel);
+  const settingsSection = useUiStore((s) => s.settingsSection);
   const {
     sessions,
     tabOrder,
@@ -48,6 +52,24 @@ export default function TabBar() {
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const dragSrcId = useRef<string | null>(null);
   const showToast = useToastStore((s) => s.show);
+
+  if (activePanel === 'settings') {
+    const section = getSettingsSection(settingsSection);
+    const SectionIcon = section.icon;
+
+    return (
+      <div
+        className="flex items-center justify-between shrink-0 bg-bg-deep border-b border-border px-4"
+        style={{ height: 'var(--titlebar-height)' }}
+      >
+        <div className="flex items-center gap-2">
+          <SectionIcon size={14} className="text-text2" />
+          <span className="text-sm font-medium text-text">{section.label}</span>
+        </div>
+        <span className="text-[11px] text-text3">主工作区正在显示详细设置内容</span>
+      </div>
+    );
+  }
 
   const handleClose = useCallback(
     (id: string) => {
