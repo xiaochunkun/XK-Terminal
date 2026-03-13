@@ -22,7 +22,7 @@ interface UiStore {
 export const useUiStore = create<UiStore>((set, get) => ({
   activePanel: 'connections',
   settingsSection: 'overview',
-  sidebarWidth: 280,
+  sidebarWidth: 350,
   sidebarVisible: true,
   showConnectionForm: false,
   commandPaletteOpen: false,
