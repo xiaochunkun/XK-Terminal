@@ -17,7 +17,7 @@ import {
   type IconProps,
 } from '../../lib/icons';
 
-const DRAG_TYPE = 'application/x-connection-id';
+const DRAG_TYPE = 'text/x-connection-id';
 
 const protocolIcon: Record<string, React.ComponentType<IconProps>> = {
   ssh: IconConnSSH,
@@ -115,23 +115,27 @@ export default function ConnectionList({
   const showToast = useToastStore((s) => s.show);
   const loadAll = useConnectionStore((s) => s.loadAll);
 
+  // Track whether a connection drag is in progress (dragover cannot reliably
+  // read custom MIME types due to browser security restrictions).
+  const [isDragging, setIsDragging] = useState(false);
+
   const handleDragStart = useCallback(
     (e: React.DragEvent, conn: ConnectionConfig) => {
       e.dataTransfer.setData(DRAG_TYPE, conn.id);
       e.dataTransfer.effectAllowed = 'move';
+      setIsDragging(true);
     },
     [],
   );
 
   const handleDragOver = useCallback(
     (e: React.DragEvent, groupId: string | null) => {
-      if (e.dataTransfer.types.includes(DRAG_TYPE)) {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        setDragOverGroupId(groupId);
-      }
+      if (!isDragging) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      setDragOverGroupId(groupId);
     },
-    [],
+    [isDragging],
   );
 
   const handleDragLeave = useCallback(() => {
@@ -142,6 +146,7 @@ export default function ConnectionList({
     async (e: React.DragEvent, targetGroupId: string | null) => {
       e.preventDefault();
       setDragOverGroupId(undefined);
+      setIsDragging(false);
       const connId = e.dataTransfer.getData(DRAG_TYPE);
       if (!connId) return;
       try {
@@ -155,6 +160,7 @@ export default function ConnectionList({
 
   const handleDragEnd = useCallback(() => {
     setDragOverGroupId(undefined);
+    setIsDragging(false);
   }, []);
 
   const handleExport = useCallback(async () => {
