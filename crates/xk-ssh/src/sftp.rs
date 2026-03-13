@@ -51,6 +51,36 @@ impl SftpFileManager {
             sftp: Arc::new(Mutex::new(sftp)),
         })
     }
+
+    /// 递归删除目录（调用时需已持有 sftp 锁）
+    async fn remove_dir_recursive(sftp: &SftpSession, path: &str) -> Result<()> {
+        let entries = sftp.read_dir(path).await.map_err(|e| XkError::SftpError {
+            reason: format!("read_dir {path}: {e}"),
+        })?;
+
+        for entry in entries {
+            let name = entry.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
+            let child_path = if path.ends_with('/') {
+                format!("{path}{name}")
+            } else {
+                format!("{path}/{name}")
+            };
+            if entry.file_type().is_dir() {
+                Box::pin(Self::remove_dir_recursive(sftp, &child_path)).await?;
+            } else {
+                sftp.remove_file(&child_path).await.map_err(|e| XkError::SftpError {
+                    reason: format!("rm {child_path}: {e}"),
+                })?;
+            }
+        }
+
+        sftp.remove_dir(path).await.map_err(|e| XkError::SftpError {
+            reason: format!("rmdir {path}: {e}"),
+        })
+    }
 }
 
 #[async_trait]
@@ -132,11 +162,7 @@ impl FileManager for SftpFileManager {
     async fn delete(&self, path: &str, is_dir: bool) -> Result<()> {
         let sftp = self.sftp.lock().await;
         if is_dir {
-            sftp.remove_dir(path)
-                .await
-                .map_err(|e| XkError::SftpError {
-                    reason: format!("rmdir {path}: {e}"),
-                })
+            Self::remove_dir_recursive(&sftp, path).await
         } else {
             sftp.remove_file(path)
                 .await

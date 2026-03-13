@@ -15,6 +15,7 @@ import TransferPanel from './TransferPanel';
 import UploadConflictDialog, { type ConflictAction, type ConflictRequest } from './UploadConflictDialog';
 import { useTransferStore, createTransferId } from '../../stores/transferStore';
 import { IconLoader, IconUpload } from '../../lib/icons';
+import ConfirmDialog from '../shared/ConfirmDialog';
 
 interface FileExplorerProps {
   sessionId: string;
@@ -35,6 +36,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
   const [conflictReq, setConflictReq] = useState<ConflictRequest | null>(null);
   const [conflictRemaining, setConflictRemaining] = useState(0);
   const applyAllRef = useRef<ConflictAction | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<string[] | null>(null);
 
   // 用 ref 保持最新的 currentPath，避免闭包捕获旧值
   const currentPathRef = useRef(browser?.currentPath ?? '/');
@@ -251,13 +253,13 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
     }
   }, [sessionId, browser?.currentPath, refresh, showToast]);
 
-  const handleDelete = useCallback(async (paths?: string[]) => {
+  const handleDelete = useCallback((paths?: string[]) => {
     const toDelete = paths ?? [...(browser?.selectedPaths ?? [])];
     if (toDelete.length === 0) return;
+    setDeleteConfirm(toDelete);
+  }, [browser?.selectedPaths]);
 
-    const confirmed = window.confirm(`确定删除 ${toDelete.length} 个项目吗？`);
-    if (!confirmed) return;
-
+  const executeDelete = useCallback(async (toDelete: string[]) => {
     const entries = browser?.entries ?? [];
     let errors = 0;
     for (const p of toDelete) {
@@ -487,6 +489,22 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
           conflict={conflictReq}
           remaining={conflictRemaining}
           onApplyAll={(action) => { applyAllRef.current = action; }}
+        />
+      )}
+
+      {/* 删除确认对话框 */}
+      {deleteConfirm && (
+        <ConfirmDialog
+          title="删除确认"
+          message={`确定删除 ${deleteConfirm.length} 个项目吗？此操作不可撤销。`}
+          confirmLabel="删除"
+          danger
+          onConfirm={() => {
+            const paths = deleteConfirm;
+            setDeleteConfirm(null);
+            executeDelete(paths);
+          }}
+          onCancel={() => setDeleteConfirm(null)}
         />
       )}
     </div>
