@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { api } from '../../lib/tauri';
-import { useTerminal } from '../../hooks/useTerminal';
+import { terminalActionRegistry, useTerminal } from '../../hooks/useTerminal';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useToastStore } from '../../stores/toastStore';
@@ -150,6 +150,13 @@ export default function TerminalPane({ sessionId, active }: TerminalPaneProps) {
     event.stopPropagation();
     setCtxMenu({ x: event.clientX, y: event.clientY });
   }, []);
+
+  useEffect(() => {
+    terminalActionRegistry.set(sessionId, { refit: handleRefit });
+    return () => {
+      terminalActionRegistry.delete(sessionId);
+    };
+  }, [handleRefit, sessionId]);
 
   // 初始化 xterm.js 实例
   useEffect(() => {

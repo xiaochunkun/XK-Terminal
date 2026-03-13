@@ -8,7 +8,7 @@
 import { useEffect } from 'react';
 import { useSessionStore } from '../stores/sessionStore';
 import { onSessionData, onSessionState, onSessionClosed } from '../lib/tauri';
-import { terminalRegistry } from './useTerminal';
+import { terminalActionRegistry, terminalRegistry } from './useTerminal';
 
 /**
  * 全局会话事件监听 — 在 App 根组件调用一次
@@ -36,6 +36,7 @@ export function useSessionEvents() {
     // 会话关闭 → 移除标签页（本地终端直接移除，SSH 保留 disconnected 状态由用户手动关闭）
     const unlistenClosed = onSessionClosed((id) => {
       terminalRegistry.delete(id);
+      terminalActionRegistry.delete(id);
       const session = useSessionStore.getState().sessions[id];
       if (session?.protocol === 'ssh') {
         updateSession(id, { state: 'disconnected' });

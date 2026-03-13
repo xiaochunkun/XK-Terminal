@@ -11,7 +11,7 @@ import { useUiStore, type PanelId } from '../stores/uiStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { api } from '../lib/tauri';
 import { openLocalTerminal } from '../lib/sessionActions';
-import { terminalRegistry } from './useTerminal';
+import { terminalActionRegistry, terminalRegistry } from './useTerminal';
 import { readClipboardText, writeClipboardText } from '../lib/clipboard';
 import { getShortcutDefinition, resolveShortcutBindings, SHORTCUT_DEFINITIONS, eventMatchesShortcut, type ShortcutActionId } from '../lib/shortcuts';
 import { useToastStore } from '../stores/toastStore';
@@ -37,14 +37,33 @@ async function copyTerminalSelection() {
   }
 }
 
+async function writeToShortcutTargets(text: string) {
+  const { activeSessionId, broadcastMode, sessions } = useSessionStore.getState();
+  if (!activeSessionId) return;
+
+  const bytes = Array.from(new TextEncoder().encode(text));
+  const targetIds = new Set<string>([activeSessionId]);
+
+  if (broadcastMode) {
+    for (const [sessionId, info] of Object.entries(sessions)) {
+      if (sessionId !== activeSessionId && info.state === 'connected') {
+        targetIds.add(sessionId);
+      }
+    }
+  }
+
+  await Promise.all(Array.from(targetIds).map(async (sessionId) => {
+    await api.sessionWrite(sessionId, bytes);
+  }));
+}
+
 async function pasteToTerminal() {
   const { activeSessionId } = useSessionStore.getState();
   if (!activeSessionId) return;
   try {
     const text = await readClipboardText();
     if (!text) return;
-    const bytes = Array.from(new TextEncoder().encode(text));
-    await api.sessionWrite(activeSessionId, bytes);
+    await writeToShortcutTargets(text);
     terminalRegistry.get(activeSessionId)?.focus();
   } catch {
     useToastStore.getState().show({ type: 'error', message: '粘贴到终端失败' });
@@ -65,6 +84,32 @@ function clearTerminalScrollback() {
   const term = terminalRegistry.get(activeSessionId);
   term?.clear();
   term?.focus();
+}
+
+function clearTerminalSelection() {
+  const { activeSessionId } = useSessionStore.getState();
+  if (!activeSessionId) return;
+  const term = terminalRegistry.get(activeSessionId);
+  term?.clearSelection();
+  term?.focus();
+}
+
+async function sendTerminalControl(control: string, actionLabel: string) {
+  const { activeSessionId } = useSessionStore.getState();
+  if (!activeSessionId) return;
+
+  try {
+    await writeToShortcutTargets(control);
+    terminalRegistry.get(activeSessionId)?.focus();
+  } catch {
+    useToastStore.getState().show({ type: 'error', message: `${actionLabel} 发送失败` });
+  }
+}
+
+function refitTerminal() {
+  const { activeSessionId } = useSessionStore.getState();
+  if (!activeSessionId) return;
+  terminalActionRegistry.get(activeSessionId)?.refit();
 }
 
 async function executeShortcutAction(actionId: ShortcutActionId) {
@@ -93,6 +138,22 @@ async function executeShortcutAction(actionId: ShortcutActionId) {
         ? (idx - 1 + tabOrder.length) % tabOrder.length
         : (idx + 1) % tabOrder.length;
       setActiveSession(tabOrder[nextIdx]);
+      return;
+    }
+    case 'activate_tab_1':
+    case 'activate_tab_2':
+    case 'activate_tab_3':
+    case 'activate_tab_4':
+    case 'activate_tab_5':
+    case 'activate_tab_6':
+    case 'activate_tab_7':
+    case 'activate_tab_8':
+    case 'activate_tab_9': {
+      const { tabOrder, setActiveSession } = useSessionStore.getState();
+      const index = Number(actionId.replace('activate_tab_', '')) - 1;
+      if (index >= 0 && index < tabOrder.length) {
+        setActiveSession(tabOrder[index]);
+      }
       return;
     }
     case 'toggle_view_mode': {
@@ -124,6 +185,18 @@ async function executeShortcutAction(actionId: ShortcutActionId) {
     case 'paste_to_terminal':
       await pasteToTerminal();
       return;
+    case 'send_terminal_ctrl_c':
+      await sendTerminalControl('\u0003', 'Ctrl+C');
+      return;
+    case 'send_terminal_ctrl_l':
+      await sendTerminalControl('\u000c', 'Ctrl+L');
+      return;
+    case 'refit_terminal':
+      refitTerminal();
+      return;
+    case 'clear_terminal_selection':
+      clearTerminalSelection();
+      return;
     case 'select_all_terminal':
       selectAllTerminal();
       return;
@@ -144,7 +217,7 @@ export function useShortcuts() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.isComposing) return;
 
       for (const definition of SHORTCUT_DEFINITIONS) {
         const binding = resolvedBindings[definition.id];

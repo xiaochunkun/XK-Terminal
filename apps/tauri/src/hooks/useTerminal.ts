@@ -14,6 +14,7 @@ import type { Terminal } from '@xterm/xterm';
 
 /** sessionId → Terminal 实例 */
 export const terminalRegistry = new Map<string, Terminal>();
+export const terminalActionRegistry = new Map<string, { refit: () => void }>();
 
 // ---------------------------------------------------------------------------
 // useTerminal hook

@@ -905,8 +905,8 @@ function renderShortcutSection({
         <div className="space-y-3">
           <SummaryTile
             title="新增必要动作"
-            value="设置、端口转发、命令片段、终端复制粘贴"
-            hint="这些都是现有界面已有能力，但此前没有统一的快捷键入口。"
+            value="标签直达、终端控制、设置/转发/片段入口"
+            hint="这批都是现有界面已有能力，但此前没有统一的快捷键入口。"
             accent="primary"
           />
           <SummaryTile
