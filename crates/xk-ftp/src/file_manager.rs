@@ -26,6 +26,48 @@ impl FtpFileManager {
             ftp: Arc::new(Mutex::new(ftp)),
         }
     }
+
+    /// 递归删除目录（调用时需已持有 ftp 锁）
+    async fn remove_dir_recursive(ftp: &mut AsyncFtpStream, path: &str) -> Result<()> {
+        // 尝试用 MLSD 列出目录内容，失败则回退到 LIST
+        ftp.cwd(path).await.map_err(|e| XkError::FtpError {
+            reason: format!("cwd {path}: {e}"),
+        })?;
+
+        let entries = match ftp.mlsd(None).await {
+            Ok(lines) => parse_mlsd_lines(&lines, path),
+            Err(_) => {
+                let lines = ftp.list(None).await.map_err(|e| XkError::FtpError {
+                    reason: format!("list {path}: {e}"),
+                })?;
+                parse_list_lines(&lines, path)
+            }
+        };
+
+        for entry in entries {
+            if entry.is_dir {
+                Box::pin(Self::remove_dir_recursive(ftp, &entry.path)).await?;
+            } else {
+                ftp.rm(&entry.path).await.map_err(|e| XkError::FtpError {
+                    reason: format!("rm {}: {e}", entry.path),
+                })?;
+            }
+        }
+
+        // 回到父目录再删除
+        let parent = if let Some(pos) = path.rfind('/') {
+            if pos == 0 { "/" } else { &path[..pos] }
+        } else {
+            "/"
+        };
+        ftp.cwd(parent).await.map_err(|e| XkError::FtpError {
+            reason: format!("cwd {parent}: {e}"),
+        })?;
+        ftp.rmdir(path).await.map_err(|e| XkError::FtpError {
+            reason: format!("rmdir {path}: {e}"),
+        })?;
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -77,9 +119,7 @@ impl FileManager for FtpFileManager {
     async fn delete(&self, path: &str, is_dir: bool) -> Result<()> {
         let mut ftp = self.ftp.lock().await;
         if is_dir {
-            ftp.rmdir(path).await.map_err(|e| XkError::FtpError {
-                reason: format!("rmdir {path}: {e}"),
-            })?;
+            Self::remove_dir_recursive(&mut ftp, path).await?;
         } else {
             ftp.rm(path).await.map_err(|e| XkError::FtpError {
                 reason: format!("rm {path}: {e}"),
