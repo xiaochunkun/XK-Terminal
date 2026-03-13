@@ -1177,15 +1177,22 @@ function ShortcutRow({
   onDisable: () => void;
   onReset: () => void;
 }) {
+  const disabled = binding === null;
+
   return (
     <div className="border-b border-border bg-bg-hover/10 px-4 py-3 last:border-b-0">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-text">{definition.label}</span>
-            {customized && (
+            {customized && !disabled && (
               <span className="rounded-full bg-primary/14 px-2 py-0.5 text-[10px] font-medium text-primary">
                 已自定义
+              </span>
+            )}
+            {disabled && (
+              <span className="rounded-full bg-danger/14 px-2 py-0.5 text-[10px] font-medium text-danger">
+                已禁用
               </span>
             )}
             {recording && (
@@ -1221,15 +1228,15 @@ function ShortcutRow({
           </button>
           <button
             type="button"
-            onClick={onDisable}
+            onClick={disabled ? onReset : onDisable}
             className="rounded-md border border-border bg-bg-hover px-3 py-1.5 text-xs font-medium text-text2 transition-colors hover:text-text"
           >
-            禁用
+            {disabled ? '启用' : '禁用'}
           </button>
           <button
             type="button"
             onClick={onReset}
-            disabled={!customized}
+            disabled={!customized || disabled}
             className="rounded-md border border-border bg-bg-hover px-3 py-1.5 text-xs font-medium text-text2 transition-colors hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
           >
             恢复默认
