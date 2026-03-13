@@ -435,6 +435,7 @@ impl NapiSessionManager {
                 xk_protocol::ChatMessage {
                     role,
                     content: Some(m.content.clone()),
+                    reasoning_content: None,
                     tool_calls: None,
                     tool_call_id: None,
                 }

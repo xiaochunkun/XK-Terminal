@@ -96,12 +96,14 @@ export interface ToolCall {
 export interface ChatMessage {
   role: Role;
   content: string | null;
+  reasoning_content?: string | null;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
 }
 
 export interface AiChatResponse {
   content: string | null;
+  reasoning_content: string | null;
   tool_calls: ToolCall[] | null;
   finish_reason: string;
 }
@@ -159,6 +161,9 @@ export interface AppSettings {
   ai: AiConfig;
   never_ask_shortcut: boolean;
   font_size: number;
+  ai_tool_max_rounds: number;
+  ai_tool_permission_mode: 'ask' | 'allow_all' | 'deny_all';
+  ai_tool_approval_denylist: string[];
 }
 
 // ── 端口转发类型 ──

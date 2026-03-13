@@ -12,6 +12,7 @@ use crate::tools::ToolDefinition;
 #[derive(Debug, Clone, Serialize)]
 pub struct AiResponse {
     pub content: Option<String>,
+    pub reasoning_content: Option<String>,
     pub tool_calls: Option<Vec<ToolCall>>,
     pub finish_reason: String,
 }
@@ -32,6 +33,7 @@ struct ApiChoice {
 #[derive(Deserialize)]
 struct ApiMessage {
     content: Option<String>,
+    reasoning_content: Option<String>,
     tool_calls: Option<Vec<ToolCall>>,
 }
 
@@ -75,6 +77,7 @@ impl AiService {
         let mut full_messages = vec![ChatMessage {
             role: Role::System,
             content: Some(prompt::system_prompt().to_string()),
+            reasoning_content: None,
             tool_calls: None,
             tool_call_id: None,
         }];
@@ -155,6 +158,7 @@ impl AiService {
 
         Ok(AiResponse {
             content: choice.message.content,
+            reasoning_content: choice.message.reasoning_content,
             tool_calls: choice.message.tool_calls,
             finish_reason: choice.finish_reason.unwrap_or_else(|| "stop".into()),
         })

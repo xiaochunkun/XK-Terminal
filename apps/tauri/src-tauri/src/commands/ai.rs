@@ -13,6 +13,7 @@ use xk_protocol::{AiConfig, ChatMessage, SessionId, ToolCall};
 #[derive(Serialize)]
 pub struct AiChatResponse {
     pub content: Option<String>,
+    pub reasoning_content: Option<String>,
     pub tool_calls: Option<Vec<ToolCall>>,
     pub finish_reason: String,
 }
@@ -46,6 +47,7 @@ pub async fn ai_chat(
         .map_err(|e| e.to_string())?;
     Ok(AiChatResponse {
         content: resp.content,
+        reasoning_content: resp.reasoning_content,
         tool_calls: resp.tool_calls,
         finish_reason: resp.finish_reason,
     })

@@ -24,7 +24,7 @@ pub fn builtin_tools() -> Vec<ToolDefinition> {
         r#type: "function".into(),
         function: FunctionDefinition {
             name: "execute_command".into(),
-            description: "在用户连接的 Linux 服务器上执行 shell 命令。命令结果同时在终端可见。用 head/tail/grep 限制输出。".into(),
+            description: "在用户连接的 Linux 服务器上执行 shell 命令。命令执行可能需要用户审批，且不会回显到当前终端输入区。用 head/tail/grep 限制输出。".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {

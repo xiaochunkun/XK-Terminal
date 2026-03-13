@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { DEFAULT_AI_TOOL_APPROVAL_DENYLIST } from '../lib/aiToolPolicy';
 import { api, type AiConfig, type AppSettings } from '../lib/tauri';
 import { useToastStore } from './toastStore';
 
@@ -18,6 +19,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   ai: DEFAULT_AI_CONFIG,
   never_ask_shortcut: false,
   font_size: 14,
+  ai_tool_max_rounds: 12,
+  ai_tool_permission_mode: 'ask',
+  ai_tool_approval_denylist: DEFAULT_AI_TOOL_APPROVAL_DENYLIST,
 };
 
 // ---------------------------------------------------------------------------
@@ -30,6 +34,7 @@ interface SettingsStore {
   apiKey: string | null;
 
   loadSettings: () => Promise<void>;
+  saveSettings: (settings: AppSettings) => Promise<boolean>;
   updateAiConfig: (config: Partial<AiConfig>) => Promise<void>;
   updateFontSize: (size: number) => Promise<void>;
   saveApiKey: (key: string) => Promise<void>;
@@ -66,32 +71,32 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     set({ loading: false });
   },
 
+  saveSettings: async (settings) => {
+    try {
+      await api.saveSettings(settings);
+      set({ settings });
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      useToastStore.getState().show({ type: 'error', message: `保存设置失败: ${message}` });
+      return false;
+    }
+  },
+
   updateAiConfig: async (patch) => {
     const { settings } = get();
     const newSettings: AppSettings = {
       ...settings,
       ai: { ...settings.ai, ...patch },
     };
-    try {
-      await api.saveSettings(newSettings);
-      set({ settings: newSettings });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      useToastStore.getState().show({ type: 'error', message: `保存设置失败: ${message}` });
-    }
+    await get().saveSettings(newSettings);
   },
 
   updateFontSize: async (size) => {
     const clamped = Math.max(10, Math.min(32, Math.round(size)));
     const { settings } = get();
     const newSettings: AppSettings = { ...settings, font_size: clamped };
-    try {
-      await api.saveSettings(newSettings);
-      set({ settings: newSettings });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      useToastStore.getState().show({ type: 'error', message: `保存字体大小失败: ${message}` });
-    }
+    await get().saveSettings(newSettings);
   },
 
   saveApiKey: async (key) => {
@@ -115,12 +120,9 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
 
   saveAll: async () => {
     const { settings } = get();
-    try {
-      await api.saveSettings(settings);
+    const ok = await get().saveSettings(settings);
+    if (ok) {
       useToastStore.getState().show({ type: 'success', message: '设置已保存' });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      useToastStore.getState().show({ type: 'error', message: `保存设置失败: ${message}` });
     }
   },
 }));

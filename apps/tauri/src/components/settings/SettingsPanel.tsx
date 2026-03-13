@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSettingsStore } from '../../stores/settingsStore';
+import type { AppSettings, AiConfig } from '../../lib/tauri';
+import {
+  DEFAULT_AI_TOOL_APPROVAL_DENYLIST,
+  isValidRegexPattern,
+  sanitizeDenylist,
+  type AiToolPermissionMode,
+} from '../../lib/aiToolPolicy';
 import { useToastStore } from '../../stores/toastStore';
-import { api, type AiConfig } from '../../lib/tauri';
-import { IconLoader, IconCheckCircle, IconAlertCircle } from '../../lib/icons';
+import { api } from '../../lib/tauri';
+import { IconLoader, IconCheckCircle, IconAlertCircle, IconPlus, IconRotateCw, IconTrash } from '../../lib/icons';
 import AboutDialog from './AboutDialog';
 
 export default function SettingsPanel() {
@@ -10,7 +17,7 @@ export default function SettingsPanel() {
   const apiKey = useSettingsStore((s) => s.apiKey);
   const loading = useSettingsStore((s) => s.loading);
   const loadSettings = useSettingsStore((s) => s.loadSettings);
-  const updateAiConfig = useSettingsStore((s) => s.updateAiConfig);
+  const saveSettings = useSettingsStore((s) => s.saveSettings);
   const saveApiKey = useSettingsStore((s) => s.saveApiKey);
 
   const fontSize = useSettingsStore((s) => s.settings.font_size);
@@ -23,6 +30,10 @@ export default function SettingsPanel() {
   const [key, setKey] = useState('');
   const [maxTokens, setMaxTokens] = useState(4096);
   const [temperature, setTemperature] = useState(0.7);
+  const [toolMaxRounds, setToolMaxRounds] = useState(12);
+  const [toolPermissionMode, setToolPermissionMode] = useState<AiToolPermissionMode>('ask');
+  const [denylistInput, setDenylistInput] = useState('');
+  const [denylistPatterns, setDenylistPatterns] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<'success' | 'error' | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -40,6 +51,10 @@ export default function SettingsPanel() {
     setModel(ai.model);
     setMaxTokens(ai.max_tokens);
     setTemperature(ai.temperature);
+    setToolMaxRounds(settings.ai_tool_max_rounds);
+    setToolPermissionMode(settings.ai_tool_permission_mode);
+    setDenylistPatterns(settings.ai_tool_approval_denylist);
+    setDenylistInput('');
   }, [settings]);
 
   // Show masked key when loaded
@@ -59,13 +74,21 @@ export default function SettingsPanel() {
   }, []);
 
   const handleSave = useCallback(async () => {
-    const patch: Partial<AiConfig> = {
-      endpoint: endpoint.trim(),
-      model: model.trim(),
-      max_tokens: maxTokens,
-      temperature,
+    const nextSettings: AppSettings = {
+      ...settings,
+      ai: {
+        ...settings.ai,
+        endpoint: endpoint.trim(),
+        model: model.trim(),
+        max_tokens: maxTokens,
+        temperature,
+      },
+      ai_tool_max_rounds: Math.max(1, Math.min(50, Math.round(toolMaxRounds))),
+      ai_tool_permission_mode: toolPermissionMode,
+      ai_tool_approval_denylist: sanitizeDenylist(denylistPatterns),
     };
-    await updateAiConfig(patch);
+    const ok = await saveSettings(nextSettings);
+    if (!ok) return;
 
     // Save API key if changed
     if (key && key !== apiKey) {
@@ -74,7 +97,7 @@ export default function SettingsPanel() {
 
     setDirty(false);
     showToast({ type: 'success', message: '设置已保存' });
-  }, [endpoint, model, maxTokens, temperature, key, apiKey, updateAiConfig, saveApiKey, showToast]);
+  }, [endpoint, model, maxTokens, temperature, toolMaxRounds, toolPermissionMode, denylistPatterns, key, apiKey, settings, saveSettings, saveApiKey, showToast]);
 
   const handleTest = useCallback(async () => {
     const testKey = key || apiKey;
@@ -115,6 +138,29 @@ export default function SettingsPanel() {
       setTesting(false);
     }
   }, [key, apiKey, endpoint, model, settings.ai.api_key_ref, showToast]);
+
+  const addDenylistPattern = useCallback(() => {
+    const normalized = denylistInput.trim();
+    if (!normalized) return;
+    if (!isValidRegexPattern(normalized)) {
+      showToast({ type: 'error', message: '审批名单规则不是合法的正则表达式' });
+      return;
+    }
+    setDenylistPatterns((prev) => sanitizeDenylist([...prev, normalized]));
+    setDenylistInput('');
+    markDirty();
+  }, [denylistInput, markDirty, showToast]);
+
+  const removeDenylistPattern = useCallback((pattern: string) => {
+    setDenylistPatterns((prev) => prev.filter((item) => item !== pattern));
+    markDirty();
+  }, [markDirty]);
+
+  const resetDenylistPatterns = useCallback(() => {
+    setDenylistPatterns([...DEFAULT_AI_TOOL_APPROVAL_DENYLIST]);
+    setDenylistInput('');
+    markDirty();
+  }, [markDirty]);
 
   if (loading) {
     return (
@@ -213,6 +259,120 @@ export default function SettingsPanel() {
             <div className="flex justify-between text-[10px] text-text3 mt-0.5">
               <span>精确 0.0</span>
               <span>创造 1.0</span>
+            </div>
+          </FieldGroup>
+
+          <FieldGroup label="工具调用轮次上限">
+            <div className="flex items-center gap-3">
+              <input
+                type="number"
+                value={toolMaxRounds}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!isNaN(v)) {
+                    setToolMaxRounds(v);
+                    markDirty();
+                  }
+                }}
+                min={1}
+                max={50}
+                step={1}
+                className="form-input w-32"
+              />
+              <span className="text-[10px] text-text3">
+                范围 1-50，智能巡检建议至少 10
+              </span>
+            </div>
+          </FieldGroup>
+
+          <FieldGroup label="工具调用权限">
+            <select
+              value={toolPermissionMode}
+              onChange={(e) => {
+                setToolPermissionMode(e.target.value as AiToolPermissionMode);
+                markDirty();
+              }}
+              className="form-input"
+            >
+              <option value="ask">每次询问</option>
+              <option value="allow_all">全部允许（命中审批名单时仍询问）</option>
+              <option value="deny_all">全部拒绝</option>
+            </select>
+            <p className="text-[10px] text-text3 mt-0.5">
+              AI 命令现在会隐形执行，不再回显到当前终端面板。
+            </p>
+          </FieldGroup>
+
+          <FieldGroup label="审批名单（正则）">
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={denylistInput}
+                  onChange={(e) => setDenylistInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addDenylistPattern();
+                    }
+                  }}
+                  placeholder="例如：rm(\\s.*)?、curl(\\s.*)?"
+                  className="form-input flex-1"
+                />
+                <button
+                  onClick={addDenylistPattern}
+                  type="button"
+                  className="px-3 py-1.5 rounded-md text-xs font-medium
+                    bg-bg-hover hover:bg-bg-hover/80 text-text2 hover:text-text
+                    border border-border transition-colors flex items-center gap-1.5"
+                >
+                  <IconPlus size={12} />
+                  添加
+                </button>
+                <button
+                  onClick={resetDenylistPatterns}
+                  type="button"
+                  className="px-3 py-1.5 rounded-md text-xs font-medium
+                    bg-bg-hover hover:bg-bg-hover/80 text-text2 hover:text-text
+                    border border-border transition-colors flex items-center gap-1.5"
+                  title="恢复默认审批规则"
+                >
+                  <IconRotateCw size={12} />
+                  恢复默认
+                </button>
+              </div>
+
+              <div className="rounded-lg border border-border overflow-hidden">
+                {denylistPatterns.length === 0 ? (
+                  <div className="px-3 py-2.5 text-[11px] text-text3">
+                    暂无审批名单。这里填写的是 JavaScript 正则表达式，命中后即使在“全部允许”模式下也会弹窗审批。
+                  </div>
+                ) : (
+                  denylistPatterns.map((pattern) => (
+                    <div
+                      key={pattern}
+                      className="flex items-center gap-2 px-3 py-2 border-b border-border last:border-b-0 bg-bg-hover/20"
+                    >
+                      <code className="flex-1 text-xs text-text font-mono break-all">
+                        {pattern}
+                      </code>
+                      <button
+                        onClick={() => removeDenylistPattern(pattern)}
+                        type="button"
+                        className="p-1 rounded text-text3 hover:text-danger hover:bg-danger/10 transition-colors"
+                        title="移除规则"
+                      >
+                        <IconTrash size={12} />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <p className="text-[10px] text-text3 leading-relaxed">
+                说明：<code>rm(\s.*)?</code> 会匹配任意 rm 命令，<code>curl(\s.*)?</code> 会匹配任意 curl 命令。
+                在“全部允许”模式下，命中这些正则的命令仍然会弹窗审批。
+              </p>
             </div>
           </FieldGroup>
 

@@ -3,7 +3,7 @@ import { useAiStore } from '../../stores/aiStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useToastStore } from '../../stores/toastStore';
 import { api, type AiConfig } from '../../lib/tauri';
-import { IconSend, IconTrash, IconLoader, IconRocket } from '../../lib/icons';
+import { IconSend, IconStop, IconTrash, IconLoader, IconRocket } from '../../lib/icons';
 import ChatMessage from './ChatMessage';
 import SuggestButtons from './SuggestButtons';
 
@@ -23,6 +23,7 @@ export default function AiPanel() {
   const sessionId = useAiStore((s) => s.sessionId);
   const setSessionId = useAiStore((s) => s.setSessionId);
   const sendMessage = useAiStore((s) => s.sendMessage);
+  const stopConversation = useAiStore((s) => s.stopConversation);
   const clearMessages = useAiStore((s) => s.clearMessages);
   const runInspection = useAiStore((s) => s.runInspection);
 
@@ -184,14 +185,24 @@ export default function AiPanel() {
             style={{ fieldSizing: 'content' } as React.CSSProperties}
           />
           <button
-            onClick={() => handleSend()}
-            disabled={loading || !input.trim() || !apiKey}
-            className="shrink-0 p-1.5 rounded-lg text-primary hover:bg-primary/10
-              transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-            title="发送 (Enter)"
+            onClick={() => {
+              if (loading) {
+                stopConversation();
+              } else {
+                handleSend();
+              }
+            }}
+            disabled={(!loading && !input.trim()) || !apiKey}
+            className={`shrink-0 p-1.5 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${
+              loading
+                ? 'text-warning hover:bg-warning/10'
+                : 'text-primary hover:bg-primary/10'
+            }
+            `}
+            title={loading ? '停止本轮对话' : '发送 (Enter)'}
           >
             {loading ? (
-              <IconLoader size={16} className="animate-spin" />
+              <IconStop size={16} />
             ) : (
               <IconSend size={16} />
             )}

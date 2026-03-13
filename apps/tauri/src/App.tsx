@@ -13,6 +13,7 @@ import { useSettingsStore } from './stores/settingsStore';
 import ToastContainer from './components/shared/Toast';
 import CommandPalette from './components/shared/CommandPalette';
 import HostKeyDialog from './components/shared/HostKeyDialog';
+import AiToolPermissionDialog from './components/shared/AiToolPermissionDialog';
 import ConnectionForm from './components/connection/ConnectionForm';
 
 /** 默认字体大小（px） */
@@ -86,6 +87,9 @@ function App() {
 
       {/* 主机密钥验证对话框 */}
       <HostKeyDialog />
+
+      {/* AI 工具命令审批对话框 */}
+      <AiToolPermissionDialog />
 
       {/* 全局新建连接表单（Ctrl+N 触发） */}
       {showConnectionForm && (

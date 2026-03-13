@@ -158,6 +158,7 @@ pub enum Role {
 pub struct ChatMessage {
     pub role: Role,
     pub content: Option<String>,
+    pub reasoning_content: Option<String>,
     pub tool_calls: Option<Vec<ToolCall>>,
     pub tool_call_id: Option<String>,
 }
@@ -240,10 +241,50 @@ pub struct AppSettings {
     /// 终端 / 编辑器字体大小（px），默认 14
     #[serde(default = "default_font_size")]
     pub font_size: u16,
+    /// AI 工具调用最大轮次，默认 12
+    #[serde(default = "default_ai_tool_max_rounds")]
+    pub ai_tool_max_rounds: u16,
+    /// AI 工具执行权限模式：ask / allow_all / deny_all
+    #[serde(default = "default_ai_tool_permission_mode")]
+    pub ai_tool_permission_mode: String,
+    /// AI 工具审批名单（正则表达式）
+    #[serde(default = "default_ai_tool_approval_denylist")]
+    pub ai_tool_approval_denylist: Vec<String>,
 }
 
 fn default_font_size() -> u16 {
     14
+}
+
+fn default_ai_tool_max_rounds() -> u16 {
+    12
+}
+
+fn default_ai_tool_permission_mode() -> String {
+    "ask".into()
+}
+
+fn default_ai_tool_approval_denylist() -> Vec<String> {
+    vec![
+        r"rm(\s.*)?".into(),
+        r"telnet(\s.*)?".into(),
+        r"rsync(\s.*)?".into(),
+        r"scp(\s.*)?".into(),
+        r"ssh(\s.*)?".into(),
+        r"host(\s.*)?".into(),
+        r"nslookup(\s.*)?".into(),
+        r"dig(\s.*)?".into(),
+        r"wget(\s.*)?".into(),
+        r"source(\s.*)?".into(),
+        r"exec(\s.*)?".into(),
+        r"eval(\s.*)?".into(),
+        r"curl(\s.*)?".into(),
+        r"zsh(\s.*)?".into(),
+        r"sh(\s.*)?".into(),
+        r"pwsh(\s.*)?".into(),
+        r"fish(\s.*)?".into(),
+        r"bash(\s.*)?".into(),
+    ]
 }
 
 impl Default for AppSettings {
@@ -252,6 +293,9 @@ impl Default for AppSettings {
             ai: AiConfig::default(),
             never_ask_shortcut: false,
             font_size: default_font_size(),
+            ai_tool_max_rounds: default_ai_tool_max_rounds(),
+            ai_tool_permission_mode: default_ai_tool_permission_mode(),
+            ai_tool_approval_denylist: default_ai_tool_approval_denylist(),
         }
     }
 }
@@ -273,5 +317,42 @@ impl Default for AppConfig {
             tunnels: Vec::new(),
             settings: AppSettings::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChatMessage, Role};
+
+    #[test]
+    fn chat_message_serializes_reasoning_content_when_absent() {
+        let msg = ChatMessage {
+            role: Role::Assistant,
+            content: None,
+            reasoning_content: None,
+            tool_calls: None,
+            tool_call_id: None,
+        };
+
+        let value = serde_json::to_value(&msg).expect("serialize chat message");
+        assert!(value.get("reasoning_content").is_some());
+        assert!(value["reasoning_content"].is_null());
+    }
+
+    #[test]
+    fn chat_message_serializes_reasoning_content_when_present() {
+        let msg = ChatMessage {
+            role: Role::Assistant,
+            content: Some("工具调用结果如下".into()),
+            reasoning_content: Some("先分析远程状态，再决定是否调用工具".into()),
+            tool_calls: None,
+            tool_call_id: None,
+        };
+
+        let value = serde_json::to_value(&msg).expect("serialize chat message");
+        assert_eq!(
+            value["reasoning_content"].as_str(),
+            Some("先分析远程状态，再决定是否调用工具")
+        );
     }
 }

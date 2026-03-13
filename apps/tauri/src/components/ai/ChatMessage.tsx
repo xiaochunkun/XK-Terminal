@@ -129,6 +129,9 @@ function ToolMessage({ message }: { message: UiChatMessage }) {
   const [expanded, setExpanded] = useState(false);
   const hasOutput = message.content && message.content.length > 0;
   const isError = message.execResult && message.execResult.exit_code !== 0;
+  const title = message.toolCommand
+    ? `${message.toolCommand} · exit ${message.execResult?.exit_code ?? '?'}`
+    : (message.execResult ? `exit ${message.execResult.exit_code}` : 'exec');
 
   return (
     <div className="mb-2 mx-1">
@@ -145,7 +148,7 @@ function ToolMessage({ message }: { message: UiChatMessage }) {
       >
         <IconTerminal size={13} />
         <span className="font-mono truncate flex-1 text-left">
-          {message.execResult ? `exit ${message.execResult.exit_code}` : 'exec'}
+          {title}
         </span>
         {hasOutput && (
           expanded

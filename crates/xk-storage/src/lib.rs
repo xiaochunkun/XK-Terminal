@@ -159,12 +159,20 @@ mod tests {
                 temperature: 0.5,
             },
             never_ask_shortcut: true,
+            font_size: 14,
+            ai_tool_max_rounds: 18,
+            ai_tool_permission_mode: "allow_all".into(),
+            ai_tool_approval_denylist: vec!["rm *".into(), "curl *".into()],
         };
         svc.save_settings(settings).unwrap();
 
         let loaded = svc.load_settings().unwrap();
         assert_eq!(loaded.ai.endpoint, "https://custom.api");
         assert!(loaded.never_ask_shortcut);
+        assert_eq!(loaded.font_size, 14);
+        assert_eq!(loaded.ai_tool_max_rounds, 18);
+        assert_eq!(loaded.ai_tool_permission_mode, "allow_all");
+        assert_eq!(loaded.ai_tool_approval_denylist.len(), 2);
     }
 
     #[test]
