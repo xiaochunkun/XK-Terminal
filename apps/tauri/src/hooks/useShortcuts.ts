@@ -9,9 +9,6 @@
  * - Ctrl+Tab / Ctrl+Shift+Tab — 切换标签页
  * - Ctrl+I  — 切换 AI 面板
  * - Ctrl+K  — 打开命令面板
- *
- * 同时禁用 Tauri WebView 中不需要的浏览器默认行为：
- * - 右键菜单、另存为、打印、刷新、查看源码、搜索等
  */
 
 import { useEffect } from 'react';
@@ -20,56 +17,11 @@ import { useUiStore } from '../stores/uiStore';
 import { api } from '../lib/tauri';
 import { openLocalTerminal } from '../lib/sessionActions';
 
-/** 需要屏蔽的 Ctrl 组合键（浏览器默认行为） */
-const BLOCKED_CTRL_KEYS = new Set([
-  's', // 另存为
-  'p', // 打印
-  'r', // 刷新
-  'u', // 查看源码
-  'g', // 查找下一个
-  'f', // 页面搜索
-  'j', // 下载页
-]);
-
-/** 需要屏蔽的功能键 */
-const BLOCKED_F_KEYS = new Set([
-  'F5',  // 刷新
-  'F7',  // 光标浏览
-]);
-
 export function useShortcuts() {
   useEffect(() => {
-    // ── 禁用浏览器右键菜单 ──
-    const blockContextMenu = (e: MouseEvent) => e.preventDefault();
-    window.addEventListener('contextmenu', blockContextMenu);
-
-    // ── 禁用拖拽文件到窗口（防止 WebView 导航到文件） ──
-    const blockDragOver = (e: DragEvent) => e.preventDefault();
-    const blockDrop = (e: DragEvent) => e.preventDefault();
-    window.addEventListener('dragover', blockDragOver);
-    window.addEventListener('drop', blockDrop);
-
     const handler = (e: KeyboardEvent) => {
-      // ── 屏蔽功能键 ──
-      if (BLOCKED_F_KEYS.has(e.key)) {
-        e.preventDefault();
-        return;
-      }
-
       const ctrl = e.ctrlKey || e.metaKey;
       if (!ctrl) return;
-
-      // ── 屏蔽浏览器默认 Ctrl 快捷键 ──
-      if (BLOCKED_CTRL_KEYS.has(e.key.toLowerCase())) {
-        e.preventDefault();
-        return;
-      }
-
-      // Ctrl+Shift+I — 屏蔽开发者工具（生产环境）
-      if (e.shiftKey && e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        return;
-      }
 
       // Ctrl+W — 关闭当前标签页
       if (e.key === 'w') {
@@ -134,11 +86,6 @@ export function useShortcuts() {
     };
 
     window.addEventListener('keydown', handler);
-    return () => {
-      window.removeEventListener('keydown', handler);
-      window.removeEventListener('contextmenu', blockContextMenu);
-      window.removeEventListener('dragover', blockDragOver);
-      window.removeEventListener('drop', blockDrop);
-    };
+    return () => window.removeEventListener('keydown', handler);
   }, []);
 }
