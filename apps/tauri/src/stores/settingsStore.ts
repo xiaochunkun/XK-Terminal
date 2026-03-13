@@ -22,6 +22,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   ai_tool_max_rounds: 12,
   ai_tool_permission_mode: 'ask',
   ai_tool_approval_denylist: DEFAULT_AI_TOOL_APPROVAL_DENYLIST,
+  shortcut_overrides: {},
 };
 
 // ---------------------------------------------------------------------------

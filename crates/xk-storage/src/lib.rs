@@ -12,6 +12,8 @@ pub use secret::WindowsSecretStore;
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use tempfile::TempDir;
     use xk_protocol::{
@@ -163,6 +165,10 @@ mod tests {
             ai_tool_max_rounds: 18,
             ai_tool_permission_mode: "allow_all".into(),
             ai_tool_approval_denylist: vec!["rm *".into(), "curl *".into()],
+            shortcut_overrides: HashMap::from([
+                ("open_settings".into(), Some("Ctrl+,".into())),
+                ("copy_terminal_selection".into(), None),
+            ]),
         };
         svc.save_settings(settings).unwrap();
 
@@ -173,6 +179,14 @@ mod tests {
         assert_eq!(loaded.ai_tool_max_rounds, 18);
         assert_eq!(loaded.ai_tool_permission_mode, "allow_all");
         assert_eq!(loaded.ai_tool_approval_denylist.len(), 2);
+        assert_eq!(
+            loaded.shortcut_overrides.get("open_settings").and_then(|value| value.clone()),
+            Some("Ctrl+,".into())
+        );
+        assert!(loaded
+            .shortcut_overrides
+            .get("copy_terminal_selection")
+            .is_some_and(|value| value.is_none()));
     }
 
     #[test]

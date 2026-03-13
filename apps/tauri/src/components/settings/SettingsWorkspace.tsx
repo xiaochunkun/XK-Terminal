@@ -10,6 +10,18 @@ import {
 import { useToastStore } from '../../stores/toastStore';
 import { api } from '../../lib/tauri';
 import {
+  SHORTCUT_DEFINITIONS,
+  getConflictMap,
+  getDisplayShortcut,
+  getEssentialShortcutHints,
+  getShortcutDefinition,
+  normalizeShortcutOverrides,
+  resolveShortcutBindings,
+  shortcutFromEvent,
+  type ShortcutActionId,
+  type ShortcutOverrideMap,
+} from '../../lib/shortcuts';
+import {
   IconAlertCircle,
   IconCheckCircle,
   IconChevronRight,
@@ -38,6 +50,13 @@ function sameStringArray(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((item, index) => item === right[index]);
 }
 
+function sameShortcutOverrideMap(left: ShortcutOverrideMap, right: ShortcutOverrideMap): boolean {
+  const leftKeys = Object.keys(left).sort();
+  const rightKeys = Object.keys(right).sort();
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every((key, index) => key === rightKeys[index] && left[key] === right[key]);
+}
+
 export default function SettingsWorkspace() {
   const settings = useSettingsStore((s) => s.settings);
   const apiKey = useSettingsStore((s) => s.apiKey);
@@ -60,6 +79,8 @@ export default function SettingsWorkspace() {
   const [denylistPatterns, setDenylistPatterns] = useState<string[]>([]);
   const [fontSizeDraft, setFontSizeDraft] = useState(14);
   const [neverAskShortcut, setNeverAskShortcut] = useState(false);
+  const [shortcutOverrides, setShortcutOverrides] = useState<ShortcutOverrideMap>({});
+  const [recordingShortcutId, setRecordingShortcutId] = useState<ShortcutActionId | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<'success' | 'error' | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -79,6 +100,7 @@ export default function SettingsWorkspace() {
     setDenylistPatterns(settings.ai_tool_approval_denylist);
     setFontSizeDraft(settings.font_size);
     setNeverAskShortcut(settings.never_ask_shortcut);
+    setShortcutOverrides(settings.shortcut_overrides ?? {});
     setDenylistInput('');
   }, [settings]);
 
@@ -91,6 +113,26 @@ export default function SettingsWorkspace() {
   const normalizedDenylist = useMemo(() => sanitizeDenylist(denylistPatterns), [denylistPatterns]);
   const normalizedFontSize = Math.max(10, Math.min(32, Math.round(fontSizeDraft)));
   const normalizedToolMaxRounds = Math.max(1, Math.min(50, Math.round(toolMaxRounds)));
+  const normalizedShortcutOverrides = useMemo(
+    () => normalizeShortcutOverrides(shortcutOverrides),
+    [shortcutOverrides],
+  );
+  const savedShortcutOverrides = useMemo(
+    () => normalizeShortcutOverrides(settings.shortcut_overrides),
+    [settings.shortcut_overrides],
+  );
+  const resolvedShortcutBindings = useMemo(
+    () => resolveShortcutBindings(normalizedShortcutOverrides),
+    [normalizedShortcutOverrides],
+  );
+  const shortcutConflictMap = useMemo(
+    () => getConflictMap(resolvedShortcutBindings),
+    [resolvedShortcutBindings],
+  );
+  const shortcutHints = useMemo(
+    () => getEssentialShortcutHints({ shortcut_overrides: normalizedShortcutOverrides }),
+    [normalizedShortcutOverrides],
+  );
   const hasNewApiKey = key.trim().length > 0 && key !== (apiKey ?? '');
   const canTest = Boolean((key.trim() || apiKey)?.trim());
   const providerConfigured = Boolean(apiKey && settings.ai.model);
@@ -104,6 +146,7 @@ export default function SettingsWorkspace() {
     || !sameStringArray(normalizedDenylist, settings.ai_tool_approval_denylist)
     || normalizedFontSize !== settings.font_size
     || neverAskShortcut !== settings.never_ask_shortcut
+    || !sameShortcutOverrideMap(normalizedShortcutOverrides, savedShortcutOverrides)
     || hasNewApiKey;
 
   const currentSection = getSettingsSection(activeSection);
@@ -115,7 +158,46 @@ export default function SettingsWorkspace() {
     }
   }, [testResult]);
 
+  useEffect(() => {
+    if (!recordingShortcutId) return;
+
+    const handleRecord = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (event.key === 'Escape') {
+        setRecordingShortcutId(null);
+        return;
+      }
+
+      if (event.key === 'Backspace' || event.key === 'Delete') {
+        setShortcutOverrides((prev) => ({ ...prev, [recordingShortcutId]: null }));
+        setRecordingShortcutId(null);
+        clearTestState();
+        return;
+      }
+
+      const binding = shortcutFromEvent(event);
+      if (!binding) {
+        return;
+      }
+
+      setShortcutOverrides((prev) => ({ ...prev, [recordingShortcutId]: binding }));
+      setRecordingShortcutId(null);
+      clearTestState();
+    };
+
+    window.addEventListener('keydown', handleRecord, true);
+    return () => window.removeEventListener('keydown', handleRecord, true);
+  }, [clearTestState, recordingShortcutId]);
+
   const handleSave = useCallback(async () => {
+    if (Object.keys(shortcutConflictMap).length > 0) {
+      showToast({ type: 'error', message: '存在快捷键冲突，请先调整后再保存' });
+      setSettingsSection('shortcuts');
+      return;
+    }
+
     const nextSettings: AppSettings = {
       ...settings,
       ai: {
@@ -130,6 +212,7 @@ export default function SettingsWorkspace() {
       ai_tool_max_rounds: normalizedToolMaxRounds,
       ai_tool_permission_mode: toolPermissionMode,
       ai_tool_approval_denylist: normalizedDenylist,
+      shortcut_overrides: normalizedShortcutOverrides,
     };
 
     const ok = await saveSettings(nextSettings);
@@ -147,10 +230,13 @@ export default function SettingsWorkspace() {
     normalizedEndpoint,
     normalizedFontSize,
     normalizedModel,
+    normalizedShortcutOverrides,
     normalizedToolMaxRounds,
     saveApiKey,
     saveSettings,
     settings,
+    setSettingsSection,
+    shortcutConflictMap,
     showToast,
     temperature,
     toolPermissionMode,
@@ -252,6 +338,16 @@ export default function SettingsWorkspace() {
 
           {activeSection === 'overview' && renderOverview(normalizedFontSize, normalizedModel, providerConfigured, permissionModeLabel[toolPermissionMode], setSettingsSection)}
           {activeSection === 'terminal' && renderTerminalSection(normalizedFontSize, setFontSizeDraft, clearTestState)}
+          {activeSection === 'shortcuts' && renderShortcutSection({
+            resolvedShortcutBindings,
+            shortcutConflictMap,
+            normalizedShortcutOverrides,
+            setShortcutOverrides,
+            recordingShortcutId,
+            setRecordingShortcutId,
+            shortcutHints,
+            clearTestState,
+          })}
           {activeSection === 'ai-provider' && renderProviderSection({
             endpoint,
             setEndpoint,
@@ -283,7 +379,7 @@ export default function SettingsWorkspace() {
             clearTestState,
           })}
           {activeSection === 'general' && renderGeneralSection(neverAskShortcut, setNeverAskShortcut, clearTestState)}
-          {activeSection === 'about' && renderAboutSection(() => setAboutOpen(true))}
+          {activeSection === 'about' && renderAboutSection(() => setAboutOpen(true), shortcutHints)}
         </div>
       </div>
 
@@ -733,6 +829,106 @@ function renderToolSection({
   );
 }
 
+function renderShortcutSection({
+  resolvedShortcutBindings,
+  shortcutConflictMap,
+  normalizedShortcutOverrides,
+  setShortcutOverrides,
+  recordingShortcutId,
+  setRecordingShortcutId,
+  shortcutHints,
+  clearTestState,
+}: {
+  resolvedShortcutBindings: ReturnType<typeof resolveShortcutBindings>;
+  shortcutConflictMap: Record<ShortcutActionId, ShortcutActionId[]>;
+  normalizedShortcutOverrides: ShortcutOverrideMap;
+  setShortcutOverrides: Dispatch<SetStateAction<ShortcutOverrideMap>>;
+  recordingShortcutId: ShortcutActionId | null;
+  setRecordingShortcutId: Dispatch<SetStateAction<ShortcutActionId | null>>;
+  shortcutHints: Array<{ id: ShortcutActionId; label: string; binding: string }>;
+  clearTestState: () => void;
+}) {
+  const grouped = SHORTCUT_DEFINITIONS.reduce<Record<string, Array<typeof SHORTCUT_DEFINITIONS[number]>>>((acc, definition) => {
+    const current = acc[definition.category] ?? [];
+    acc[definition.category] = [...current, definition];
+    return acc;
+  }, {});
+
+  const conflictCount = Object.keys(shortcutConflictMap).length;
+
+  return (
+    <div className="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
+      <SectionCard
+        icon={IconInfo}
+        title="快捷键映射"
+        description="点击“录制快捷键”后直接按键即可。按 Esc 取消录制，按 Delete 或 Backspace 可禁用该动作。"
+      >
+        <div className="space-y-5">
+          {Object.entries(grouped).map(([category, definitions]) => (
+            <div key={category} className="space-y-2">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-text3">{category}</div>
+              <div className="overflow-hidden rounded-xl border border-border">
+                {definitions.map((definition) => (
+                  <ShortcutRow
+                    key={definition.id}
+                    definition={definition}
+                    binding={resolvedShortcutBindings[definition.id]}
+                    customized={definition.id in normalizedShortcutOverrides}
+                    recording={recordingShortcutId === definition.id}
+                    conflictIds={shortcutConflictMap[definition.id] ?? []}
+                    onRecord={() => setRecordingShortcutId(definition.id)}
+                    onDisable={() => {
+                      setShortcutOverrides((prev) => ({ ...prev, [definition.id]: null }));
+                      clearTestState();
+                    }}
+                    onReset={() => {
+                      setShortcutOverrides((prev) => {
+                        const next = { ...prev };
+                        delete next[definition.id];
+                        return next;
+                      });
+                      clearTestState();
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        icon={IconInfo}
+        title="快捷键建议"
+        description="这批是我认为现阶段最值得补上的快捷键，已经一并接入可配置系统。"
+      >
+        <div className="space-y-3">
+          <SummaryTile
+            title="新增必要动作"
+            value="设置、端口转发、命令片段、终端复制粘贴"
+            hint="这些都是现有界面已有能力，但此前没有统一的快捷键入口。"
+            accent="primary"
+          />
+          <SummaryTile
+            title="冲突状态"
+            value={conflictCount > 0 ? `${conflictCount} 项待处理` : '无冲突'}
+            hint={conflictCount > 0 ? '同一组合键目前绑定了多个动作，保存前需要先拆开。' : '当前快捷键分配没有重复。'}
+            accent={conflictCount > 0 ? 'warning' : 'success'}
+          />
+          <div className="rounded-xl border border-border bg-bg-hover/20 p-4">
+            <p className="text-xs font-medium text-text">推荐保留的高频快捷键</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {shortcutHints.map((item) => (
+                <ShortcutChip key={item.id} binding={item.binding} label={item.label} />
+              ))}
+            </div>
+          </div>
+        </div>
+      </SectionCard>
+    </div>
+  );
+}
+
 function renderGeneralSection(
   neverAskShortcut: boolean,
   setNeverAskShortcut: Dispatch<SetStateAction<boolean>>,
@@ -771,7 +967,10 @@ function renderGeneralSection(
   );
 }
 
-function renderAboutSection(onOpenAbout: () => void) {
+function renderAboutSection(
+  onOpenAbout: () => void,
+  shortcutHints: Array<{ id: ShortcutActionId; label: string; binding: string }>,
+) {
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.9fr)]">
       <SectionCard
@@ -787,10 +986,9 @@ function renderAboutSection(onOpenAbout: () => void) {
         <div className="rounded-xl border border-border bg-bg-hover/20 p-4">
           <p className="text-xs font-medium text-text">常用快捷键</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <ShortcutChip keys={['Ctrl', 'I']} label="打开 AI 面板" />
-            <ShortcutChip keys={['Ctrl', 'K']} label="打开命令面板" />
-            <ShortcutChip keys={['Ctrl', 'B']} label="切换广播模式" />
-            <ShortcutChip keys={['Ctrl', 'Shift', 'E']} label="切换终端 / 文件" />
+            {shortcutHints.map((item) => (
+              <ShortcutChip key={item.id} binding={item.binding} label={item.label} />
+            ))}
           </div>
         </div>
       </SectionCard>
@@ -960,11 +1158,93 @@ function ToggleRow({
   );
 }
 
-function ShortcutChip({ keys, label }: { keys: string[]; label: string }) {
+function ShortcutRow({
+  definition,
+  binding,
+  customized,
+  recording,
+  conflictIds,
+  onRecord,
+  onDisable,
+  onReset,
+}: {
+  definition: typeof SHORTCUT_DEFINITIONS[number];
+  binding: string | null;
+  customized: boolean;
+  recording: boolean;
+  conflictIds: ShortcutActionId[];
+  onRecord: () => void;
+  onDisable: () => void;
+  onReset: () => void;
+}) {
+  return (
+    <div className="border-b border-border bg-bg-hover/10 px-4 py-3 last:border-b-0">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium text-text">{definition.label}</span>
+            {customized && (
+              <span className="rounded-full bg-primary/14 px-2 py-0.5 text-[10px] font-medium text-primary">
+                已自定义
+              </span>
+            )}
+            {recording && (
+              <span className="rounded-full bg-warning/14 px-2 py-0.5 text-[10px] font-medium text-warning">
+                录制中
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-text2">{definition.description}</p>
+          {conflictIds.length > 0 && (
+            <p className="mt-2 text-[11px] leading-relaxed text-danger">
+              与 {conflictIds.map((id) => getShortcutDefinition(id).label).join('、')} 冲突
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+          <span className={`rounded-full border px-3 py-1 text-xs font-medium ${
+            conflictIds.length > 0
+              ? 'border-danger/40 bg-danger/10 text-danger'
+              : binding
+                ? 'border-border bg-bg px-3 py-1 text-text'
+                : 'border-border bg-bg-hover/60 text-text3'
+          }`}>
+            {recording ? '请按下组合键…' : getDisplayShortcut(binding)}
+          </span>
+          <button
+            type="button"
+            onClick={onRecord}
+            className="rounded-md border border-border bg-bg-hover px-3 py-1.5 text-xs font-medium text-text2 transition-colors hover:text-text"
+          >
+            {recording ? '重新录制' : '录制快捷键'}
+          </button>
+          <button
+            type="button"
+            onClick={onDisable}
+            className="rounded-md border border-border bg-bg-hover px-3 py-1.5 text-xs font-medium text-text2 transition-colors hover:text-text"
+          >
+            禁用
+          </button>
+          <button
+            type="button"
+            onClick={onReset}
+            disabled={!customized}
+            className="rounded-md border border-border bg-bg-hover px-3 py-1.5 text-xs font-medium text-text2 transition-colors hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            恢复默认
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ShortcutChip({ binding, label }: { binding: string; label: string }) {
   return (
     <span className="inline-flex items-center gap-2 rounded-full border border-border bg-bg-hover/30 px-3 py-1.5 text-xs text-text2">
       <span className="flex items-center gap-1">
-        {keys.map((key) => (
+        {binding.split('+').map((key) => (
           <kbd key={key} className="rounded bg-bg px-1.5 py-0.5 font-mono text-[10px] text-text">
             {key}
           </kbd>

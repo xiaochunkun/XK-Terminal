@@ -4,6 +4,7 @@ import { useSettingsStore } from '../../stores/settingsStore';
 import { useUiStore } from '../../stores/uiStore';
 import { type ConnectionConfig } from '../../lib/tauri';
 import { openConnectionSession } from '../../lib/sessionActions';
+import { getEssentialShortcutHints } from '../../lib/shortcuts';
 import {
   IconAi,
   IconCode,
@@ -32,11 +33,6 @@ interface QuickAction {
   onClick?: () => void;
 }
 
-interface ShortcutHint {
-  key: string;
-  label: string;
-}
-
 const TAG_COLORS = [
   'var(--primary)',
   'var(--success)',
@@ -46,13 +42,6 @@ const TAG_COLORS = [
   'var(--pink)',
   'var(--teal)',
   'var(--text2)',
-];
-
-const SHORTCUTS: ShortcutHint[] = [
-  { key: 'Ctrl+N', label: '新建连接' },
-  { key: 'Ctrl+W', label: '关闭标签' },
-  { key: 'Ctrl+K', label: '命令面板' },
-  { key: 'Ctrl+I', label: 'AI 助手' },
 ];
 
 const WELCOME_BASE_FONT_SIZE = 20;
@@ -79,13 +68,15 @@ function relativeTime(ts: number): string {
 
 export default function WelcomePage() {
   const getRecentConnections = useConnectionStore((s) => s.getRecentConnections);
-  const fontSize = useSettingsStore((s) => s.settings.font_size);
+  const settings = useSettingsStore((s) => s.settings);
+  const fontSize = settings.font_size;
   const activePanel = useUiStore((s) => s.activePanel);
   const sidebarVisible = useUiStore((s) => s.sidebarVisible);
   const togglePanel = useUiStore((s) => s.togglePanel);
   const setShowConnectionForm = useUiStore((s) => s.setShowConnectionForm);
 
   const recentConnections = useMemo(() => getRecentConnections(5), [getRecentConnections]);
+  const shortcuts = useMemo(() => getEssentialShortcutHints(settings).slice(0, 4), [settings]);
   const welcomeScale = useMemo(
     () => (fontSize || WELCOME_BASE_FONT_SIZE) / WELCOME_BASE_FONT_SIZE,
     [fontSize],
@@ -243,9 +234,9 @@ export default function WelcomePage() {
 
         {/* 快捷键提示 */}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-          {SHORTCUTS.map((item) => (
+          {shortcuts.map((item) => (
             <div
-              key={item.key}
+              key={item.id}
               className="flex items-center gap-1.5 rounded-full border border-border bg-bg-surface/80 px-2.5 py-1"
               style={{ backdropFilter: 'blur(8px)' }}
             >
@@ -253,7 +244,7 @@ export default function WelcomePage() {
                 className="rounded-md border border-border bg-bg-deep px-2 py-0.5 font-semibold text-text"
                 style={{ fontSize: size.shortcutKey }}
               >
-                {item.key}
+                {item.binding}
               </kbd>
               <span className="text-text2" style={{ fontSize: size.shortcutText }}>
                 {item.label}

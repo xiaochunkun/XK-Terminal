@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 export type PanelId = 'connections' | 'ai' | 'docker' | 'snippets' | 'monitor' | 'snapshots' | 'tunnels' | 'settings';
-export type SettingsSectionId = 'overview' | 'terminal' | 'ai-provider' | 'ai-tools' | 'general' | 'about';
+export type SettingsSectionId = 'overview' | 'terminal' | 'shortcuts' | 'ai-provider' | 'ai-tools' | 'general' | 'about';
 
 interface UiStore {
   activePanel: PanelId;

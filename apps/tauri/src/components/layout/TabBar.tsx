@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useToastStore } from '../../stores/toastStore';
 import { useUiStore } from '../../stores/uiStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 import { api } from '../../lib/tauri';
 import { writeClipboardText } from '../../lib/clipboard';
 import {
@@ -20,6 +21,7 @@ import {
 } from '../../lib/icons';
 import ContextMenu, { type ContextMenuItem } from '../shared/ContextMenu';
 import { getSettingsSection } from '../settings/settingsSections';
+import { getDisplayShortcut, resolveShortcutBindings } from '../../lib/shortcuts';
 
 const protocolIcon: Record<string, React.ComponentType<IconProps>> = {
   local: IconConnLocal,
@@ -33,6 +35,7 @@ const protocolIcon: Record<string, React.ComponentType<IconProps>> = {
 export default function TabBar() {
   const activePanel = useUiStore((s) => s.activePanel);
   const settingsSection = useUiStore((s) => s.settingsSection);
+  const shortcutOverrides = useSettingsStore((s) => s.settings.shortcut_overrides);
   const {
     sessions,
     tabOrder,
@@ -52,6 +55,7 @@ export default function TabBar() {
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const dragSrcId = useRef<string | null>(null);
   const showToast = useToastStore((s) => s.show);
+  const broadcastShortcut = getDisplayShortcut(resolveShortcutBindings(shortcutOverrides).toggle_broadcast);
 
   if (activePanel === 'settings') {
     const section = getSettingsSection(settingsSection);
@@ -250,7 +254,7 @@ export default function TabBar() {
         {tabOrder.length > 1 && (
           <button
             onClick={toggleBroadcast}
-            title={broadcastMode ? '关闭广播模式 (Ctrl+B)' : '开启广播模式 (Ctrl+B)'}
+            title={broadcastMode ? `关闭广播模式 (${broadcastShortcut})` : `开启广播模式 (${broadcastShortcut})`}
             className={`shrink-0 px-2 h-full flex items-center border-r border-border transition-colors
               ${broadcastMode
                 ? 'bg-primary/15 text-primary'

@@ -19,6 +19,9 @@ export default function SettingsPanel() {
     () => ({
       overview: '查看所有分类',
       terminal: `${settings.font_size}px`,
+      shortcuts: Object.keys(settings.shortcut_overrides ?? {}).length > 0
+        ? `${Object.keys(settings.shortcut_overrides ?? {}).length} 项自定义`
+        : '默认绑定',
       'ai-provider': apiKey ? settings.ai.model : '待配置密钥',
       'ai-tools': permissionModeLabel[settings.ai_tool_permission_mode] ?? '未设置',
       general: settings.never_ask_shortcut ? '已记住偏好' : '使用默认提示',

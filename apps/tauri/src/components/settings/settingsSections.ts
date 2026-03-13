@@ -30,6 +30,12 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
     icon: IconTerminal,
   },
   {
+    id: 'shortcuts',
+    label: '快捷键',
+    description: '自定义全局快捷键，并统一查看工作区与终端操作绑定。',
+    icon: IconGear,
+  },
+  {
     id: 'ai-provider',
     label: 'AI 接入',
     description: '配置模型、端点、密钥以及回复生成参数。',

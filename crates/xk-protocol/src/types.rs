@@ -1,5 +1,7 @@
 //! XK-Terminal 共享数据类型定义
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 /// 会话唯一标识
@@ -250,6 +252,9 @@ pub struct AppSettings {
     /// AI 工具审批名单（正则表达式）
     #[serde(default = "default_ai_tool_approval_denylist")]
     pub ai_tool_approval_denylist: Vec<String>,
+    /// 快捷键覆盖配置：key 为动作 ID，value 为快捷键字符串；null 表示禁用默认绑定
+    #[serde(default = "default_shortcut_overrides")]
+    pub shortcut_overrides: HashMap<String, Option<String>>,
 }
 
 fn default_font_size() -> u16 {
@@ -287,6 +292,10 @@ fn default_ai_tool_approval_denylist() -> Vec<String> {
     ]
 }
 
+fn default_shortcut_overrides() -> HashMap<String, Option<String>> {
+    HashMap::new()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -296,6 +305,7 @@ impl Default for AppSettings {
             ai_tool_max_rounds: default_ai_tool_max_rounds(),
             ai_tool_permission_mode: default_ai_tool_permission_mode(),
             ai_tool_approval_denylist: default_ai_tool_approval_denylist(),
+            shortcut_overrides: default_shortcut_overrides(),
         }
     }
 }

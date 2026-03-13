@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useSftpStore } from '../../stores/sftpStore';
 import { useUiStore } from '../../stores/uiStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 import TerminalPane from '../terminal/TerminalPane';
 import FileExplorer from '../sftp/FileExplorer';
 import FileEditor from '../sftp/FileEditor';
@@ -9,6 +10,7 @@ import WelcomePage from '../shared/WelcomePage';
 import { IconTerminal, IconFolder } from '../../lib/icons';
 import type { FileEntry } from '../../lib/tauri';
 import SettingsWorkspace from '../settings/SettingsWorkspace';
+import { getDisplayShortcut, resolveShortcutBindings } from '../../lib/shortcuts';
 
 /** 正在编辑的文件信息 */
 interface EditingFile {
@@ -19,6 +21,8 @@ interface EditingFile {
 export default function ContentArea() {
   const { sessions, activeSessionId, tabOrder, toggleViewMode } = useSessionStore();
   const activePanel = useUiStore((s) => s.activePanel);
+  const shortcutOverrides = useSettingsStore((s) => s.settings.shortcut_overrides);
+  const shortcutLabel = getDisplayShortcut(resolveShortcutBindings(shortcutOverrides).toggle_view_mode);
 
   // 每个会话的当前编辑文件（sessionId → EditingFile | null）
   const [editingFiles, setEditingFiles] = useState<Record<string, EditingFile | null>>({});
@@ -31,18 +35,6 @@ export default function ContentArea() {
   const handleCloseEditor = useCallback((sessionId: string) => {
     setEditingFiles((prev) => ({ ...prev, [sessionId]: null }));
   }, []);
-
-  // Ctrl+Shift+E 快捷键切换视图模式
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'E') {
-        e.preventDefault();
-        if (activeSessionId) toggleViewMode(activeSessionId);
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [activeSessionId, toggleViewMode]);
 
   // 会话关闭时清理 sftpStore
   const removeBrowser = useSftpStore((s) => s.removeBrowser);
@@ -87,6 +79,7 @@ export default function ContentArea() {
               <ViewSwitcher
                 viewMode={viewMode}
                 onSwitch={() => toggleViewMode(id)}
+                shortcutLabel={shortcutLabel}
               />
             )}
 
@@ -132,9 +125,11 @@ export default function ContentArea() {
 function ViewSwitcher({
   viewMode,
   onSwitch,
+  shortcutLabel,
 }: {
   viewMode: string;
   onSwitch: () => void;
+  shortcutLabel: string;
 }) {
   return (
     <div className="flex items-center h-7 px-2 bg-bg-deep border-b border-border gap-1 shrink-0">
@@ -160,7 +155,7 @@ function ViewSwitcher({
         <IconFolder size={12} />
         文件
       </button>
-      <span className="ml-auto text-xs text-text3 opacity-60">Ctrl+Shift+E</span>
+      <span className="ml-auto text-xs text-text3 opacity-60">{shortcutLabel}</span>
     </div>
   );
 }

@@ -164,6 +164,7 @@ export interface AppSettings {
   ai_tool_max_rounds: number;
   ai_tool_permission_mode: 'ask' | 'allow_all' | 'deny_all';
   ai_tool_approval_denylist: string[];
+  shortcut_overrides: Record<string, string | null>;
 }
 
 // ── 端口转发类型 ──
