@@ -8,6 +8,10 @@ import {
   IconChevronDown,
   IconConnSSH,
   IconConnFTP,
+  IconConnLocal,
+  IconConnTelnet,
+  IconConnRDP,
+  IconConnVNC,
   IconSearch,
   IconEdit,
   IconTrash,
@@ -22,6 +26,10 @@ const UNGROUPED_DROP_ID = '__ungrouped__';
 const protocolIcon: Record<string, React.ComponentType<IconProps>> = {
   ssh: IconConnSSH,
   ftp: IconConnFTP,
+  local: IconConnLocal,
+  telnet: IconConnTelnet,
+  rdp: IconConnRDP,
+  vnc: IconConnVNC,
 };
 
 // ---------------------------------------------------------------------------
@@ -469,7 +477,9 @@ function ConnectionItem({
           )}
         </div>
         <div className="text-[10px] text-text3 truncate">
-          {conn.username ? `${conn.username}@` : ''}{conn.host}:{conn.port}
+          {conn.protocol === 'local'
+            ? '本地终端'
+            : `${conn.username ? `${conn.username}@` : ''}${conn.host}:${conn.port}`}
         </div>
       </div>
 

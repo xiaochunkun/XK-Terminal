@@ -7,18 +7,24 @@ function getViewMode(protocol: string) {
   return protocol === 'ftp' ? 'sftp' as const : 'terminal' as const;
 }
 
-export async function openLocalTerminal() {
+export async function openLocalTerminal(options?: {
+  name?: string;
+  connectionId?: string;
+}) {
   try {
     const sessionId = await api.localConnect();
     useSessionStore.getState().addSession(sessionId, {
       id: sessionId,
-      name: '本地终端',
+      name: options?.name || '本地终端',
       protocol: 'local',
       state: 'connected',
       viewMode: 'terminal',
+      connectionId: options?.connectionId,
     });
+    return true;
   } catch (err) {
     useToastStore.getState().show({ type: 'error', message: `创建终端失败: ${err}` });
+    return false;
   }
 }
 
@@ -26,6 +32,16 @@ export async function openConnectionSession(conn: ConnectionConfig) {
   const sessionStore = useSessionStore.getState();
   const { updateConnection } = useConnectionStore.getState();
   const showToast = useToastStore.getState().show;
+
+  if (conn.protocol === 'local') {
+    const opened = await openLocalTerminal({
+      name: conn.name,
+      connectionId: conn.id,
+    });
+    if (!opened) return;
+    await updateConnection({ ...conn, updated_at: Date.now() }).catch(() => {});
+    return;
+  }
 
   if (conn.protocol === 'rdp') {
     try {

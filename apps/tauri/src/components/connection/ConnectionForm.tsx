@@ -9,7 +9,7 @@ import {
   IconAlertCircle,
   IconLock,
   IconFileKey,
-  IconFolder,
+  IconConnFTP,
   IconConnSSH,
   IconConnLocal,
   IconConnTelnet,
@@ -117,12 +117,12 @@ export default function ConnectionForm({
     const authSuffix = authType === 'key' ? '_key' : '_pwd';
     return {
       id: connId,
-      name: name.trim() || `${username}@${host}`,
+      name: name.trim() || (protocol === 'local' ? '本地终端' : `${username}@${host}`),
       protocol,
       host: host.trim(),
       port,
       username: username.trim(),
-      auth_ref: `${connId}${authSuffix}`,
+      auth_ref: protocol === 'local' ? '' : `${connId}${authSuffix}`,
       group_id: groupId || null,
       tag_color: tagColor,
       jump_host: (protocol === 'ssh' && jumpHost.trim()) ? {
@@ -193,14 +193,41 @@ export default function ConnectionForm({
 
   async function handleSave() {
     if (!isValid) return;
+    const config = buildConfig();
     if (isLocal) {
-      await openLocalTerminal();
-      onSave({} as ConnectionConfig);
+      setSaving(true);
+      try {
+        if (mode === 'create') {
+          await useConnectionStore.getState().addConnection(config);
+        } else {
+          await useConnectionStore.getState().updateConnection(config);
+        }
+        const opened = await openLocalTerminal({
+          name: config.name,
+          connectionId: config.id,
+        });
+        if (!opened) {
+          showToast({
+            type: 'success',
+            message: mode === 'create' ? '本地终端已创建' : '本地终端已更新',
+          });
+          onSave(config);
+          return;
+        }
+        showToast({
+          type: 'success',
+          message: mode === 'create' ? '本地终端已创建并打开' : '本地终端已更新并打开',
+        });
+        onSave(config);
+      } catch (err) {
+        showToast({ type: 'error', message: `保存失败: ${err}` });
+      } finally {
+        setSaving(false);
+      }
       return;
     }
     setSaving(true);
     try {
-      const config = buildConfig();
       const secret = getSecretValue();
       // Only save secret if user provided a new password/key
       const hasNewSecret =
@@ -257,60 +284,59 @@ export default function ConnectionForm({
         <div className="px-5 py-4 space-y-4">
           {/* Protocol */}
           <Field label="连接类型">
-            <div className="flex gap-1 flex-wrap">
-              <AuthTab
+            <div className="grid grid-cols-3 gap-2">
+              <ProtocolCard
                 active={protocol === 'ssh'}
-                icon={<IconConnSSH size={14} />}
+                icon={<IconConnSSH size={16} />}
                 label="SSH"
                 onClick={() => handleProtocolChange('ssh')}
               />
-              <AuthTab
+              <ProtocolCard
                 active={protocol === 'telnet'}
-                icon={<IconConnTelnet size={14} />}
+                icon={<IconConnTelnet size={16} />}
                 label="Telnet"
                 onClick={() => handleProtocolChange('telnet')}
               />
-              <AuthTab
+              <ProtocolCard
                 active={protocol === 'local'}
-                icon={<IconConnLocal size={14} />}
+                icon={<IconConnLocal size={16} />}
                 label="本地终端"
                 onClick={() => handleProtocolChange('local')}
               />
-              <AuthTab
+              <ProtocolCard
                 active={protocol === 'rdp'}
-                icon={<IconConnRDP size={14} />}
+                icon={<IconConnRDP size={16} />}
                 label="RDP"
                 onClick={() => handleProtocolChange('rdp')}
               />
-              <AuthTab
+              <ProtocolCard
                 active={protocol === 'vnc'}
-                icon={<IconConnVNC size={14} />}
+                icon={<IconConnVNC size={16} />}
                 label="VNC"
                 onClick={() => handleProtocolChange('vnc')}
               />
-              <AuthTab
+              <ProtocolCard
                 active={protocol === 'ftp'}
-                icon={<IconFolder size={14} />}
+                icon={<IconConnFTP size={16} />}
                 label="FTP"
                 onClick={() => handleProtocolChange('ftp')}
               />
             </div>
           </Field>
 
-          {/* 本地终端无需填写连接信息 */}
+          {/* Name */}
+          <Field label="连接名称" optional>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={isLocal ? '例: 我的终端' : '例: 生产服务器'}
+              className="form-input"
+            />
+          </Field>
+
           {!isLocal && (
             <>
-              {/* Name */}
-              <Field label="连接名称" optional>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="例: 生产服务器"
-                  className="form-input"
-                />
-              </Field>
-
               {/* Host + Port */}
               <div className="flex gap-3">
                 <Field label="主机" className="flex-1">
@@ -573,6 +599,9 @@ export default function ConnectionForm({
             </div>
           )}
 
+            </>
+          )}
+
           {/* Group */}
           <Field label="分组" optional>
             <select
@@ -606,8 +635,6 @@ export default function ConnectionForm({
               ))}
             </div>
           </Field>
-            </>
-          )}
         </div>
 
         {/* Footer */}
@@ -647,7 +674,7 @@ export default function ConnectionForm({
                 bg-primary hover:bg-primary/90
                 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
-              {saving ? '保存中...' : isLocal ? '打开终端' : mode === 'create' ? '创建' : '保存'}
+              {saving ? '保存中...' : isLocal ? (mode === 'create' ? '创建并打开' : '保存并打开') : mode === 'create' ? '创建' : '保存'}
             </button>
           </div>
         </div>
@@ -704,6 +731,34 @@ function AuthTab({
     >
       {icon}
       {label}
+    </button>
+  );
+}
+
+function ProtocolCard({
+  active,
+  icon,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`flex min-h-[56px] flex-col items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs transition-all ${
+        active
+          ? 'border-primary bg-primary/15 text-primary'
+          : 'border-border bg-bg-deep/70 text-text2 hover:border-primary/30 hover:bg-bg-hover/60 hover:text-text'
+      }`}
+    >
+      <span className="flex items-center justify-center">
+        {icon}
+      </span>
+      <span className="leading-none">{label}</span>
     </button>
   );
 }
