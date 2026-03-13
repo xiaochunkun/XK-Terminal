@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useToastStore } from '../../stores/toastStore';
@@ -17,7 +17,7 @@ import {
   type IconProps,
 } from '../../lib/icons';
 
-const DRAG_TYPE = 'text/x-connection-id';
+const UNGROUPED_DROP_ID = '__ungrouped__';
 
 const protocolIcon: Record<string, React.ComponentType<IconProps>> = {
   ssh: IconConnSSH,
@@ -61,11 +61,18 @@ export default function ConnectionList({
   const sessions = useSessionStore((s) => s.sessions);
 
   const [search, setSearch] = useState('');
+  const [draggingConnId, setDraggingConnId] = useState<string | null>(null);
   const [dragOverGroupId, setDragOverGroupId] = useState<string | null | undefined>(undefined);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
     conn: ConnectionConfig;
+  } | null>(null);
+  const pointerDragRef = useRef<{
+    connId: string;
+    startX: number;
+    startY: number;
+    dragging: boolean;
   } | null>(null);
 
   // Filter connections by search
@@ -114,54 +121,91 @@ export default function ConnectionList({
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const showToast = useToastStore((s) => s.show);
   const loadAll = useConnectionStore((s) => s.loadAll);
+  const isDragging = draggingConnId !== null;
 
-  // Track whether a connection drag is in progress (dragover cannot reliably
-  // read custom MIME types due to browser security restrictions).
-  const [isDragging, setIsDragging] = useState(false);
+  const resolveGroupIdFromPoint = useCallback((clientX: number, clientY: number) => {
+    const target = document.elementFromPoint(clientX, clientY);
+    if (!(target instanceof HTMLElement)) return undefined;
+    const dropZone = target.closest('[data-connection-group-id]') as HTMLElement | null;
+    if (!dropZone) return undefined;
+    const rawGroupId = dropZone.dataset.connectionGroupId;
+    if (!rawGroupId) return undefined;
+    return rawGroupId === UNGROUPED_DROP_ID ? null : rawGroupId;
+  }, []);
 
-  const handleDragStart = useCallback(
-    (e: React.DragEvent, conn: ConnectionConfig) => {
-      e.dataTransfer.setData(DRAG_TYPE, conn.id);
-      e.dataTransfer.effectAllowed = 'move';
-      setIsDragging(true);
+  const clearPointerDrag = useCallback(() => {
+    pointerDragRef.current = null;
+    setDraggingConnId(null);
+    setDragOverGroupId(undefined);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  }, []);
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent, conn: ConnectionConfig) => {
+      if (e.button !== 0) return;
+      pointerDragRef.current = {
+        connId: conn.id,
+        startX: e.clientX,
+        startY: e.clientY,
+        dragging: false,
+      };
     },
     [],
   );
 
-  const handleDragOver = useCallback(
-    (e: React.DragEvent, groupId: string | null) => {
-      if (!isDragging) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      setDragOverGroupId(groupId);
-    },
-    [isDragging],
-  );
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const state = pointerDragRef.current;
+      if (!state) return;
 
-  const handleDragLeave = useCallback(() => {
-    setDragOverGroupId(undefined);
-  }, []);
-
-  const handleDrop = useCallback(
-    async (e: React.DragEvent, targetGroupId: string | null) => {
-      e.preventDefault();
-      setDragOverGroupId(undefined);
-      setIsDragging(false);
-      const connId = e.dataTransfer.getData(DRAG_TYPE);
-      if (!connId) return;
-      try {
-        await moveConnectionToGroup(connId, targetGroupId);
-      } catch (err) {
-        showToast({ type: 'error', message: `移动失败: ${err}` });
+      if (!state.dragging) {
+        const deltaX = e.clientX - state.startX;
+        const deltaY = e.clientY - state.startY;
+        if (Math.hypot(deltaX, deltaY) < 4) return;
+        state.dragging = true;
+        setDraggingConnId(state.connId);
+        document.body.style.cursor = 'grabbing';
+        document.body.style.userSelect = 'none';
       }
-    },
-    [moveConnectionToGroup, showToast],
-  );
 
-  const handleDragEnd = useCallback(() => {
-    setDragOverGroupId(undefined);
-    setIsDragging(false);
-  }, []);
+      setDragOverGroupId(resolveGroupIdFromPoint(e.clientX, e.clientY));
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      const state = pointerDragRef.current;
+      if (!state) return;
+
+      const targetGroupId = state.dragging
+        ? resolveGroupIdFromPoint(e.clientX, e.clientY)
+        : undefined;
+      const connId = state.connId;
+      const didDrag = state.dragging;
+
+      clearPointerDrag();
+
+      if (!didDrag || targetGroupId === undefined) return;
+      void moveConnectionToGroup(connId, targetGroupId).catch((err) => {
+        showToast({ type: 'error', message: `移动失败: ${err}` });
+      });
+    };
+
+    const handlePointerCancel = () => {
+      clearPointerDrag();
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
+    window.addEventListener('blur', handlePointerCancel);
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
+      window.removeEventListener('blur', handlePointerCancel);
+    };
+  }, [clearPointerDrag, moveConnectionToGroup, resolveGroupIdFromPoint, showToast]);
 
   const handleExport = useCallback(async () => {
     try {
@@ -243,20 +287,18 @@ export default function ConnectionList({
               collapsed={group.collapsed}
               onToggle={() => toggleGroupCollapse(group.id)}
               count={conns?.length ?? 0}
+              dragActive={isDragging}
               isDragOver={dragOverGroupId === group.id}
-              onDragOver={(e) => handleDragOver(e, group.id)}
-              onDragLeave={handleDragLeave}
-              onDrop={(e) => handleDrop(e, group.id)}
             >
               {conns?.map((conn) => (
                 <ConnectionItem
                   key={conn.id}
                   conn={conn}
                   active={hasActiveSession(conn.id)}
+                  dragging={draggingConnId === conn.id}
                   onConnect={() => onConnect(conn)}
                   onContextMenu={(e) => handleContextMenu(e, conn)}
-                  onDragStart={(e) => handleDragStart(e, conn)}
-                  onDragEnd={handleDragEnd}
+                  onPointerDown={(e) => handlePointerDown(e, conn)}
                 />
               ))}
             </GroupSection>
@@ -273,20 +315,18 @@ export default function ConnectionList({
               name="未分组"
               collapsed={false}
               count={ungrouped.length}
+              dragActive={isDragging}
               isDragOver={dragOverGroupId === null}
-              onDragOver={(e) => handleDragOver(e, null)}
-              onDragLeave={handleDragLeave}
-              onDrop={(e) => handleDrop(e, null)}
             >
               {ungrouped.map((conn) => (
                 <ConnectionItem
                   key={conn.id}
                   conn={conn}
                   active={hasActiveSession(conn.id)}
+                  dragging={draggingConnId === conn.id}
                   onConnect={() => onConnect(conn)}
                   onContextMenu={(e) => handleContextMenu(e, conn)}
-                  onDragStart={(e) => handleDragStart(e, conn)}
-                  onDragEnd={handleDragEnd}
+                  onPointerDown={(e) => handlePointerDown(e, conn)}
                 />
               ))}
             </GroupSection>
@@ -331,15 +371,13 @@ export default function ConnectionList({
 // ---------------------------------------------------------------------------
 
 function GroupSection({
-  groupId: _groupId,
+  groupId,
   name,
   collapsed,
   onToggle,
   count,
+  dragActive,
   isDragOver,
-  onDragOver,
-  onDragLeave,
-  onDrop,
   children,
 }: {
   groupId: string | null;
@@ -347,25 +385,23 @@ function GroupSection({
   collapsed: boolean;
   onToggle?: () => void;
   count: number;
+  dragActive?: boolean;
   isDragOver?: boolean;
-  onDragOver?: (e: React.DragEvent) => void;
-  onDragLeave?: () => void;
-  onDrop?: (e: React.DragEvent) => void;
   children?: React.ReactNode;
 }) {
   return (
     <div
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-      className={`rounded-md transition-colors ${
+      data-connection-group-id={groupId ?? UNGROUPED_DROP_ID}
+      className={`relative rounded-md transition-colors ${
         isDragOver ? 'bg-primary/10 ring-1 ring-primary/30' : ''
       }`}
     >
       <button
         onClick={onToggle}
         className="w-full flex items-center gap-1.5 px-1.5 py-1 rounded-sm
-          text-text3 hover:text-text2 hover:bg-bg-hover/50 transition-colors"
+          text-text3 hover:text-text2 hover:bg-bg-hover/50 transition-colors
+          disabled:pointer-events-none"
+        disabled={dragActive}
       >
         <IconChevronDown
           size={12}
@@ -376,7 +412,11 @@ function GroupSection({
         <span className="text-xs font-medium truncate">{name}</span>
         <span className="text-[10px] opacity-60 ml-auto">{count}</span>
       </button>
-      {!collapsed && <div className="ml-2">{children}</div>}
+      {!collapsed && (
+        <div className={`ml-2 ${dragActive ? 'pointer-events-none' : ''}`}>
+          {children}
+        </div>
+      )}
     </div>
   );
 }
@@ -388,29 +428,28 @@ function GroupSection({
 function ConnectionItem({
   conn,
   active,
+  dragging,
   onConnect,
   onContextMenu,
-  onDragStart,
-  onDragEnd,
+  onPointerDown,
 }: {
   conn: ConnectionConfig;
   active: boolean;
+  dragging?: boolean;
   onConnect: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
-  onDragStart?: (e: React.DragEvent) => void;
-  onDragEnd?: () => void;
+  onPointerDown?: (e: React.PointerEvent) => void;
 }) {
   const color = TAG_COLORS[conn.tag_color ?? 0];
 
   return (
     <div
-      draggable
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
+      onPointerDown={onPointerDown}
       onDoubleClick={onConnect}
       onContextMenu={onContextMenu}
       className="group flex items-center gap-2 px-2 py-1.5 rounded-md
         cursor-grab active:cursor-grabbing hover:bg-bg-hover/70 transition-colors"
+      style={{ opacity: dragging ? 0.45 : 1 }}
     >
       {/* Tag color dot */}
       <span
@@ -440,6 +479,7 @@ function ConnectionItem({
           e.stopPropagation();
           onConnect();
         }}
+        onPointerDown={(e) => e.stopPropagation()}
         className="shrink-0 p-1 rounded-sm opacity-0 group-hover:opacity-100
           text-text3 hover:text-primary hover:bg-primary/10 transition-all"
         title="连接"
