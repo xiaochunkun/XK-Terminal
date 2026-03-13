@@ -303,10 +303,10 @@ export default function FileList({
               onClick={(e) => handleClick(e, entry)}
               onDoubleClick={() => handleDoubleClick(entry)}
               onContextMenu={(e) => handleContextMenu(e, entry)}
-              style={{ height: rowH }}
+              style={{ height: rowH, ...(selected ? { backgroundColor: 'rgba(71,134,65,0.72)' } : {}) }}
               className={`flex items-center text-xs cursor-default transition-colors
                 ${selected
-                  ? 'bg-primary/15 text-text'
+                  ? 'text-text'
                   : 'text-text2 hover:bg-bg-hover'
                 }`}
             >
