@@ -63,7 +63,7 @@ export default function TerminalPane({ sessionId, active }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const fontSize = useSettingsStore((s) => s.settings.font_size);
+  const fontSize = useSettingsStore((s) => s.settings.terminal_font_size);
   const showToast = useToastStore((s) => s.show);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
 
@@ -162,7 +162,7 @@ export default function TerminalPane({ sessionId, active }: TerminalPaneProps) {
   useEffect(() => {
     if (!containerRef.current) return;
 
-    const initialFontSize = useSettingsStore.getState().settings.font_size || 14;
+    const initialFontSize = useSettingsStore.getState().settings.terminal_font_size || 14;
     const term = new Terminal({
       theme: catppuccinTheme,
       fontFamily: "'Cascadia Code', Consolas, 'Courier New', monospace",

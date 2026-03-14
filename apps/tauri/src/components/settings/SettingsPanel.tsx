@@ -18,7 +18,7 @@ export default function SettingsPanel() {
   const sectionSummary = useMemo<Record<SettingsSectionId, string>>(
     () => ({
       overview: '查看所有分类',
-      terminal: `${settings.font_size}px`,
+      terminal: `终端 ${settings.terminal_font_size}px / 界面 ${settings.font_size}px`,
       shortcuts: Object.keys(settings.shortcut_overrides ?? {}).length > 0
         ? `${Object.keys(settings.shortcut_overrides ?? {}).length} 项自定义`
         : '默认绑定',

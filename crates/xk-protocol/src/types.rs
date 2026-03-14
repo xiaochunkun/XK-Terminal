@@ -240,9 +240,12 @@ pub struct Group {
 pub struct AppSettings {
     pub ai: AiConfig,
     pub never_ask_shortcut: bool,
-    /// 终端 / 编辑器字体大小（px），默认 14
+    /// 全局界面字体大小（px），默认 14，影响整体 UI 密度
     #[serde(default = "default_font_size")]
     pub font_size: u16,
+    /// 终端专用字体大小（px），默认 14，仅影响 xterm 终端区域
+    #[serde(default = "default_terminal_font_size")]
+    pub terminal_font_size: u16,
     /// AI 工具调用最大轮次，默认 12
     #[serde(default = "default_ai_tool_max_rounds")]
     pub ai_tool_max_rounds: u16,
@@ -258,6 +261,10 @@ pub struct AppSettings {
 }
 
 fn default_font_size() -> u16 {
+    14
+}
+
+fn default_terminal_font_size() -> u16 {
     14
 }
 
@@ -302,6 +309,7 @@ impl Default for AppSettings {
             ai: AiConfig::default(),
             never_ask_shortcut: false,
             font_size: default_font_size(),
+            terminal_font_size: default_terminal_font_size(),
             ai_tool_max_rounds: default_ai_tool_max_rounds(),
             ai_tool_permission_mode: default_ai_tool_permission_mode(),
             ai_tool_approval_denylist: default_ai_tool_approval_denylist(),

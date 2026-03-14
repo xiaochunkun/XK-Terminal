@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   ai: DEFAULT_AI_CONFIG,
   never_ask_shortcut: false,
   font_size: 14,
+  terminal_font_size: 14,
   ai_tool_max_rounds: 12,
   ai_tool_permission_mode: 'ask',
   ai_tool_approval_denylist: DEFAULT_AI_TOOL_APPROVAL_DENYLIST,

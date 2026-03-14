@@ -161,6 +161,7 @@ export interface AppSettings {
   ai: AiConfig;
   never_ask_shortcut: boolean;
   font_size: number;
+  terminal_font_size: number;
   ai_tool_max_rounds: number;
   ai_tool_permission_mode: 'ask' | 'allow_all' | 'deny_all';
   ai_tool_approval_denylist: string[];

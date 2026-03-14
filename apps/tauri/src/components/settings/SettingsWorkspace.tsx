@@ -78,6 +78,7 @@ export default function SettingsWorkspace() {
   const [denylistInput, setDenylistInput] = useState('');
   const [denylistPatterns, setDenylistPatterns] = useState<string[]>([]);
   const [fontSizeDraft, setFontSizeDraft] = useState(14);
+  const [terminalFontSizeDraft, setTerminalFontSizeDraft] = useState(14);
   const [neverAskShortcut, setNeverAskShortcut] = useState(false);
   const [shortcutOverrides, setShortcutOverrides] = useState<ShortcutOverrideMap>({});
   const [recordingShortcutId, setRecordingShortcutId] = useState<ShortcutActionId | null>(null);
@@ -99,6 +100,7 @@ export default function SettingsWorkspace() {
     setToolPermissionMode(settings.ai_tool_permission_mode as AiToolPermissionMode);
     setDenylistPatterns(settings.ai_tool_approval_denylist);
     setFontSizeDraft(settings.font_size);
+    setTerminalFontSizeDraft(settings.terminal_font_size);
     setNeverAskShortcut(settings.never_ask_shortcut);
     setShortcutOverrides(settings.shortcut_overrides ?? {});
     setDenylistInput('');
@@ -112,6 +114,7 @@ export default function SettingsWorkspace() {
   const normalizedModel = model.trim();
   const normalizedDenylist = useMemo(() => sanitizeDenylist(denylistPatterns), [denylistPatterns]);
   const normalizedFontSize = Math.max(10, Math.min(32, Math.round(fontSizeDraft)));
+  const normalizedTerminalFontSize = Math.max(10, Math.min(32, Math.round(terminalFontSizeDraft)));
   const normalizedToolMaxRounds = Math.max(1, Math.min(50, Math.round(toolMaxRounds)));
   const normalizedShortcutOverrides = useMemo(
     () => normalizeShortcutOverrides(shortcutOverrides),
@@ -145,6 +148,7 @@ export default function SettingsWorkspace() {
     || toolPermissionMode !== settings.ai_tool_permission_mode
     || !sameStringArray(normalizedDenylist, settings.ai_tool_approval_denylist)
     || normalizedFontSize !== settings.font_size
+    || normalizedTerminalFontSize !== settings.terminal_font_size
     || neverAskShortcut !== settings.never_ask_shortcut
     || !sameShortcutOverrideMap(normalizedShortcutOverrides, savedShortcutOverrides)
     || hasNewApiKey;
@@ -209,6 +213,7 @@ export default function SettingsWorkspace() {
       },
       never_ask_shortcut: neverAskShortcut,
       font_size: normalizedFontSize,
+      terminal_font_size: normalizedTerminalFontSize,
       ai_tool_max_rounds: normalizedToolMaxRounds,
       ai_tool_permission_mode: toolPermissionMode,
       ai_tool_approval_denylist: normalizedDenylist,
@@ -229,6 +234,7 @@ export default function SettingsWorkspace() {
     normalizedDenylist,
     normalizedEndpoint,
     normalizedFontSize,
+    normalizedTerminalFontSize,
     normalizedModel,
     normalizedShortcutOverrides,
     normalizedToolMaxRounds,
@@ -337,7 +343,7 @@ export default function SettingsWorkspace() {
           </header>
 
           {activeSection === 'overview' && renderOverview(normalizedFontSize, normalizedModel, providerConfigured, permissionModeLabel[toolPermissionMode], setSettingsSection)}
-          {activeSection === 'terminal' && renderTerminalSection(normalizedFontSize, setFontSizeDraft, clearTestState)}
+          {activeSection === 'terminal' && renderTerminalSection(normalizedFontSize, setFontSizeDraft, normalizedTerminalFontSize, setTerminalFontSizeDraft, clearTestState)}
           {activeSection === 'shortcuts' && renderShortcutSection({
             resolvedShortcutBindings,
             shortcutConflictMap,
@@ -473,72 +479,118 @@ function renderOverview(
 function renderTerminalSection(
   fontSize: number,
   setFontSizeDraft: Dispatch<SetStateAction<number>>,
+  terminalFontSize: number,
+  setTerminalFontSizeDraft: Dispatch<SetStateAction<number>>,
   clearTestState: () => void,
 ) {
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
-      <SectionCard
-        icon={IconTerminal}
-        title="终端字体"
-        description="统一影响终端和文件编辑器的字号，保存后整个界面会同步缩放。"
-      >
-        <FieldGroup label={`字体大小：${fontSize}px`}>
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setFontSizeDraft((value) => Math.max(10, value - 1));
-                clearTestState();
-              }}
-              disabled={fontSize <= 10}
-              className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-bg-hover/60 text-lg font-bold text-text2 transition-colors hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              value={fontSize}
-              onChange={(e) => {
-                setFontSizeDraft(parseInt(e.target.value, 10));
-                clearTestState();
-              }}
-              min={10}
-              max={32}
-              step={1}
-              className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-bg-hover accent-primary"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setFontSizeDraft((value) => Math.min(32, value + 1));
-                clearTestState();
-              }}
-              disabled={fontSize >= 32}
-              className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-bg-hover/60 text-lg font-bold text-text2 transition-colors hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              +
-            </button>
-          </div>
-          <div className="mt-2 flex justify-between text-[10px] text-text3">
-            <span>10px</span>
-            <span>32px</span>
-          </div>
-        </FieldGroup>
+    <div className="grid gap-6 xl:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+      <div className="flex flex-col gap-6">
+        <SectionCard
+          icon={IconTerminal}
+          title="终端字体"
+          description="仅影响终端区域的字号，不影响 UI 密度。"
+        >
+          <FieldGroup label={`字体大小：${terminalFontSize}px`}>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setTerminalFontSizeDraft((value) => Math.max(10, value - 1));
+                  clearTestState();
+                }}
+                disabled={terminalFontSize <= 10}
+                className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-bg-hover/60 text-lg font-bold text-text2 transition-colors hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                −
+              </button>
+              <input
+                type="range"
+                value={terminalFontSize}
+                onChange={(e) => {
+                  setTerminalFontSizeDraft(parseInt(e.target.value, 10));
+                  clearTestState();
+                }}
+                min={10}
+                max={32}
+                step={1}
+                className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-bg-hover accent-primary"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setTerminalFontSizeDraft((value) => Math.min(32, value + 1));
+                  clearTestState();
+                }}
+                disabled={terminalFontSize >= 32}
+                className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-bg-hover/60 text-lg font-bold text-text2 transition-colors hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                +
+              </button>
+            </div>
+            <div className="mt-2 flex justify-between text-[10px] text-text3">
+              <span>10px</span>
+              <span>32px</span>
+            </div>
+          </FieldGroup>
+        </SectionCard>
 
-        <div className="rounded-xl border border-border bg-bg-hover/25 p-4">
-          <p className="text-xs font-medium text-text">体验说明</p>
-          <p className="mt-1 text-xs leading-relaxed text-text2">
-            调整后会同时影响终端主区域、SFTP 编辑器和欢迎页字号，适合做整体密度控制。
-          </p>
-        </div>
-      </SectionCard>
+        <SectionCard
+          icon={IconTerminal}
+          title="界面字体"
+          description="影响整体 UI 密度（标签栏、侧边栏、编辑器等），不影响终端。"
+        >
+          <FieldGroup label={`字体大小：${fontSize}px`}>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setFontSizeDraft((value) => Math.max(10, value - 1));
+                  clearTestState();
+                }}
+                disabled={fontSize <= 10}
+                className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-bg-hover/60 text-lg font-bold text-text2 transition-colors hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                −
+              </button>
+              <input
+                type="range"
+                value={fontSize}
+                onChange={(e) => {
+                  setFontSizeDraft(parseInt(e.target.value, 10));
+                  clearTestState();
+                }}
+                min={10}
+                max={32}
+                step={1}
+                className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-bg-hover accent-primary"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setFontSizeDraft((value) => Math.min(32, value + 1));
+                  clearTestState();
+                }}
+                disabled={fontSize >= 32}
+                className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-bg-hover/60 text-lg font-bold text-text2 transition-colors hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                +
+              </button>
+            </div>
+            <div className="mt-2 flex justify-between text-[10px] text-text3">
+              <span>10px</span>
+              <span>32px</span>
+            </div>
+          </FieldGroup>
+        </SectionCard>
+      </div>
 
       <SectionCard
         icon={IconTerminal}
         title="终端预览"
-        description="直接在主工作区里预览字号变化，避免频繁切回真实会话。"
+        description="直接在主工作区里预览终端字号变化，避免频繁切回真实会话。"
       >
-        <TerminalPreview fontSize={fontSize} />
+        <TerminalPreview fontSize={terminalFontSize} />
       </SectionCard>
     </div>
   );
