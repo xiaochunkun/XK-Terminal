@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
+import remarkGfm from 'remark-gfm';
 import 'highlight.js/styles/github-dark.css';
 import { IconCopy, IconCheckCircle, IconChevronDown, IconChevronRight, IconTerminal, IconGear } from '../../lib/icons';
 import type { UiChatMessage } from '../../stores/aiStore';
@@ -48,6 +49,7 @@ function AssistantMessage({ message }: { message: UiChatMessage }) {
       <div className="max-w-[90%] px-3.5 py-2 rounded-xl rounded-tl-sm bg-bg-hover/60 text-text text-sm leading-relaxed ai-markdown">
         {message.content ? (
           <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
             rehypePlugins={[rehypeHighlight]}
             components={{
               pre: ({ children, ...props }) => (
@@ -99,12 +101,15 @@ function AssistantMessage({ message }: { message: UiChatMessage }) {
                 <blockquote className="border-l-2 border-primary/50 pl-3 my-2 text-text2 italic">{children}</blockquote>
               ),
               table: ({ children }) => (
-                <div className="overflow-x-auto my-2">
+                <div className="overflow-x-auto my-2 rounded-lg border border-border">
                   <table className="w-full text-xs border-collapse">{children}</table>
                 </div>
               ),
-              th: ({ children }) => <th className="border border-border px-2 py-1 bg-bg-hover text-left font-medium">{children}</th>,
-              td: ({ children }) => <td className="border border-border px-2 py-1">{children}</td>,
+              thead: ({ children }) => <thead className="bg-bg-hover">{children}</thead>,
+              tbody: ({ children }) => <tbody className="divide-y divide-border/50">{children}</tbody>,
+              tr: ({ children }) => <tr className="even:bg-bg-hover/30">{children}</tr>,
+              th: ({ children }) => <th className="px-3 py-1.5 text-left font-semibold text-text border-b border-border">{children}</th>,
+              td: ({ children }) => <td className="px-3 py-1.5 text-text2">{children}</td>,
             }}
           >
             {message.content}
