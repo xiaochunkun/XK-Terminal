@@ -40,6 +40,16 @@ impl StorageService {
             ))
     }
 
+    /// 若配置文件不存在，写入一份默认配置到磁盘
+    pub fn ensure_default_config(&self) -> Result<(), XkError> {
+        let path = self.config_path();
+        if !path.exists() {
+            debug!("config.json not found, saving default config");
+            self.save_config(&AppConfig::default())?;
+        }
+        Ok(())
+    }
+
     // ── AppConfig 整体读写 ──
 
     pub fn load_config(&self) -> Result<AppConfig, XkError> {

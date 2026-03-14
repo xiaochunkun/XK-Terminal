@@ -32,6 +32,10 @@ fn main() {
             .join(".xk-terminal")
     });
     let storage = Arc::new(StorageService::new(config_dir.clone()));
+    // 首次启动时写入默认配置
+    if let Err(e) = storage.ensure_default_config() {
+        tracing::warn!("failed to ensure default config: {e}");
+    }
     let secrets: Arc<dyn xk_storage::SecretStore> = {
         #[cfg(windows)]
         {
