@@ -112,6 +112,7 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   exit_code: number;
+  duration_ms: number;
 }
 
 // ── 监控类型 ──

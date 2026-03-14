@@ -565,6 +565,8 @@ async fn exec_command(
     handle: &client::Handle<SshClientHandler>,
     cmd: &str,
 ) -> ExecResult {
+    let started = std::time::Instant::now();
+
     let mut channel = match handle.channel_open_session().await {
         Ok(ch) => ch,
         Err(e) => {
@@ -572,6 +574,7 @@ async fn exec_command(
                 stdout: String::new(),
                 stderr: format!("open exec channel: {e}"),
                 exit_code: -1,
+                duration_ms: started.elapsed().as_millis() as u64,
             };
         }
     };
@@ -581,6 +584,7 @@ async fn exec_command(
             stdout: String::new(),
             stderr: format!("exec: {e}"),
             exit_code: -1,
+            duration_ms: started.elapsed().as_millis() as u64,
         };
     }
 
@@ -614,5 +618,6 @@ async fn exec_command(
         stdout: String::from_utf8_lossy(&stdout).to_string(),
         stderr: String::from_utf8_lossy(&stderr).to_string(),
         exit_code,
+        duration_ms: started.elapsed().as_millis() as u64,
     }
 }

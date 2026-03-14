@@ -166,6 +166,7 @@ fn command_loop(
                     stdout: String::new(),
                     stderr: "exec not supported for local terminal".into(),
                     exit_code: -1,
+                    duration_ms: 0,
                 });
             }
             SessionCommand::Disconnect => {

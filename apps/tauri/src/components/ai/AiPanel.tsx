@@ -4,8 +4,39 @@ import { useSessionStore } from '../../stores/sessionStore';
 import { useToastStore } from '../../stores/toastStore';
 import { api, type AiConfig } from '../../lib/tauri';
 import { IconSend, IconStop, IconTrash, IconLoader, IconRocket } from '../../lib/icons';
-import ChatMessage from './ChatMessage';
+import ChatMessage, { ToolCallGroup } from './ChatMessage';
 import SuggestButtons from './SuggestButtons';
+import type { UiChatMessage } from '../../stores/aiStore';
+
+// ---------------------------------------------------------------------------
+// Message grouping: merge assistant(toolCalls) + following tool messages
+// ---------------------------------------------------------------------------
+
+type MessageGroup =
+  | { kind: 'single'; message: UiChatMessage }
+  | { kind: 'tool-group'; id: string; assistant: UiChatMessage; tools: UiChatMessage[] };
+
+function groupMessages(messages: UiChatMessage[]): MessageGroup[] {
+  const result: MessageGroup[] = [];
+  let i = 0;
+  while (i < messages.length) {
+    const msg = messages[i];
+    if (msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0) {
+      const tools: UiChatMessage[] = [];
+      let j = i + 1;
+      while (j < messages.length && messages[j].role === 'tool') {
+        tools.push(messages[j]);
+        j++;
+      }
+      result.push({ kind: 'tool-group', id: msg.id, assistant: msg, tools });
+      i = j;
+    } else {
+      result.push({ kind: 'single', message: msg });
+      i++;
+    }
+  }
+  return result;
+}
 
 // Default AI config (used when settings not yet loaded)
 const DEFAULT_AI_CONFIG: AiConfig = {
@@ -165,9 +196,11 @@ export default function AiPanel() {
           />
         ) : (
           <>
-            {messages.map((msg) => (
-              <ChatMessage key={msg.id} message={msg} />
-            ))}
+            {groupMessages(messages).map((group) =>
+              group.kind === 'single'
+                ? <ChatMessage key={group.message.id} message={group.message} />
+                : <ToolCallGroup key={group.id} assistant={group.assistant} tools={group.tools} />,
+            )}
             {loading && <TypingIndicator executingCommand={executingCommand} />}
           </>
         )}

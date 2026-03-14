@@ -24,6 +24,7 @@ pub struct ExecResultPayload {
     pub stdout: String,
     pub stderr: String,
     pub exit_code: i32,
+    pub duration_ms: u64,
 }
 
 /// AI 聊天命令
@@ -66,5 +67,6 @@ pub async fn session_exec(
         stdout: result.stdout,
         stderr: result.stderr,
         exit_code: result.exit_code,
+        duration_ms: result.duration_ms,
     })
 }

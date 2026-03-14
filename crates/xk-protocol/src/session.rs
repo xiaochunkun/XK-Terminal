@@ -34,6 +34,8 @@ pub struct ExecResult {
     pub stdout: String,
     pub stderr: String,
     pub exit_code: i32,
+    /// 命令执行耗时（毫秒）
+    pub duration_ms: u64,
 }
 
 /// Actor 事件（会话 → UI）

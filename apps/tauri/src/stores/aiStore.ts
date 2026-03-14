@@ -84,6 +84,7 @@ function buildDeniedResult(reason: string): ExecResult {
     stdout: '',
     stderr: reason,
     exit_code: -2,
+    duration_ms: 0,
   };
 }
 

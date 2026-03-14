@@ -189,6 +189,7 @@ impl TelnetSession {
                                 stdout: String::new(),
                                 stderr: "exec not supported for telnet".into(),
                                 exit_code: -1,
+                                duration_ms: 0,
                             });
                         }
                         None => {
