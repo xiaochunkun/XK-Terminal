@@ -85,6 +85,9 @@ export default function SettingsWorkspace() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<'success' | 'error' | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [autostartEnabled, setAutostartEnabled] = useState(false);
+  const [autostartLoading, setAutostartLoading] = useState(true);
+  const [autostartSaving, setAutostartSaving] = useState(false);
 
   useEffect(() => {
     void loadSettings();
@@ -109,6 +112,32 @@ export default function SettingsWorkspace() {
   useEffect(() => {
     setKey(apiKey ?? '');
   }, [apiKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    api.getAutostart()
+      .then((enabled) => {
+        if (!cancelled) {
+          setAutostartEnabled(enabled);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          const message = err instanceof Error ? err.message : String(err);
+          showToast({ type: 'error', message: `读取开机自启动状态失败: ${message}` });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setAutostartLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showToast]);
 
   const normalizedEndpoint = endpoint.trim();
   const normalizedModel = model.trim();
@@ -287,6 +316,22 @@ export default function SettingsWorkspace() {
     }
   }, [apiKey, key, normalizedEndpoint, normalizedModel, settings.ai.api_key_ref, showToast]);
 
+  const handleAutostartChange = useCallback(async (checked: boolean) => {
+    const previous = autostartEnabled;
+    setAutostartEnabled(checked);
+    setAutostartSaving(true);
+    try {
+      await api.setAutostart(checked);
+      showToast({ type: 'success', message: checked ? '已开启开机自启动' : '已关闭开机自启动' });
+    } catch (err) {
+      setAutostartEnabled(previous);
+      const message = err instanceof Error ? err.message : String(err);
+      showToast({ type: 'error', message: `设置开机自启动失败: ${message}` });
+    } finally {
+      setAutostartSaving(false);
+    }
+  }, [autostartEnabled, showToast]);
+
   const addDenylistPattern = useCallback(() => {
     const normalized = denylistInput.trim();
     if (!normalized) return;
@@ -384,7 +429,15 @@ export default function SettingsWorkspace() {
             removeDenylistPattern,
             clearTestState,
           })}
-          {activeSection === 'general' && renderGeneralSection(neverAskShortcut, setNeverAskShortcut, clearTestState)}
+          {activeSection === 'general' && renderGeneralSection(
+            neverAskShortcut,
+            setNeverAskShortcut,
+            clearTestState,
+            autostartEnabled,
+            autostartLoading,
+            autostartSaving,
+            handleAutostartChange,
+          )}
           {activeSection === 'about' && renderAboutSection(() => setAboutOpen(true), shortcutHints)}
         </div>
       </div>
@@ -985,14 +1038,35 @@ function renderGeneralSection(
   neverAskShortcut: boolean,
   setNeverAskShortcut: Dispatch<SetStateAction<boolean>>,
   clearTestState: () => void,
+  autostartEnabled: boolean,
+  autostartLoading: boolean,
+  autostartSaving: boolean,
+  onAutostartChange: (checked: boolean) => void,
 ) {
+  const autostartStatus = autostartLoading
+    ? '读取中'
+    : autostartSaving
+      ? '保存中'
+      : autostartEnabled
+        ? '已启用'
+        : '未启用';
+
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)]">
       <SectionCard
         icon={IconInfo}
         title="交互偏好"
-        description="当前通用项不多，先集中管理全局提示行为，后续扩展也会归到这一组。"
+        description="集中管理全局提示行为和桌面端级别的通用运行选项。"
       >
+        <ToggleRow
+          checked={autostartEnabled}
+          disabled={autostartLoading || autostartSaving}
+          onChange={(checked) => {
+            void onAutostartChange(checked);
+          }}
+          title="开机自启动"
+          description="Windows 启动时自动运行 XK Terminal（MCP Server 同步启动）"
+        />
         <ToggleRow
           checked={neverAskShortcut}
           onChange={(checked) => {
@@ -1009,6 +1083,12 @@ function renderGeneralSection(
         title="当前状态"
         description="给通用配置留出独立区块，避免和 AI/终端参数混在一起。"
       >
+        <SummaryTile
+          title="开机自启动"
+          value={autostartStatus}
+          hint="这个选项独立于应用设置保存，直接写入系统启动项。"
+          accent={autostartEnabled ? 'success' : 'default'}
+        />
         <SummaryTile
           title="快捷键提示"
           value={neverAskShortcut ? '已记住用户偏好' : '默认显示提示'}
@@ -1190,18 +1270,20 @@ function SummaryTile({
 
 function ToggleRow({
   checked,
+  disabled = false,
   onChange,
   title,
   description,
 }: {
   checked: boolean;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
   title: string;
   description: string;
 }) {
   return (
-    <label className="flex items-start gap-3 rounded-xl border border-border bg-bg-hover/20 p-4">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    <label className={`flex items-start gap-3 rounded-xl border border-border bg-bg-hover/20 p-4 ${disabled ? 'opacity-60' : ''}`}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span className="block">
         <span className="block text-sm font-medium text-text">{title}</span>
         <span className="mt-1 block text-xs leading-relaxed text-text2">{description}</span>

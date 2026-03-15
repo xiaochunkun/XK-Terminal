@@ -116,6 +116,7 @@ export default function TabBar() {
           connectionId: conn.id,
           viewMode: conn.protocol === 'ftp' ? 'sftp' : 'terminal',
         });
+        setActiveSession(sessionId);
         if (targetIndex >= 0) {
           reorderTabs(sessionId, targetIndex);
         }
@@ -125,7 +126,7 @@ export default function TabBar() {
         showToast({ type: 'error', message: `重新连接失败: ${err}` });
       }
     },
-    [addSession, removeSession, reorderTabs, sessions, showToast, tabOrder, updateSession],
+    [addSession, removeSession, reorderTabs, sessions, setActiveSession, showToast, tabOrder, updateSession],
   );
 
   const handleContextMenu = useCallback(

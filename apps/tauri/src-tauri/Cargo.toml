@@ -8,6 +8,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-clipboard-manager = "2.3.2"
 tauri-plugin-dialog = "2"
 xk-core = { path = "../../../crates/xk-core" }
+xk-mcp = { path = "../../../crates/xk-mcp" }
 xk-protocol = { path = "../../../crates/xk-protocol" }
 xk-ssh = { path = "../../../crates/xk-ssh" }
 xk-storage = { path = "../../../crates/xk-storage" }
@@ -20,3 +21,6 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"

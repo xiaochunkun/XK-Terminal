@@ -11,6 +11,7 @@ members = [
   "crates/xk-storage",
   "crates/xk-monitor",
   "crates/xk-core",
+  "crates/xk-mcp",
   "crates/xk-napi",
   "crates/uniffi-bindgen",
   "apps/tauri/src-tauri",

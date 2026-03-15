@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { api } from '../lib/tauri';
 
 export type ViewMode = 'terminal' | 'sftp';
 
@@ -53,6 +54,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         const idx = s.tabOrder.indexOf(id);
         newActive = newOrder[Math.min(idx, newOrder.length - 1)] ?? null;
       }
+      api.mcpSetActiveSession(newActive).catch(() => {});
       return {
         sessions: rest,
         tabOrder: newOrder,
@@ -60,7 +62,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       };
     }),
 
-  setActiveSession: (id) => set({ activeSessionId: id }),
+  setActiveSession: (id) => {
+    set({ activeSessionId: id });
+    api.mcpSetActiveSession(id).catch(() => {});
+  },
 
   updateSession: (id, patch) =>
     set((s) => {

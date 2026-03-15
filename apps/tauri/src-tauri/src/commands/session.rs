@@ -6,6 +6,7 @@ use tauri::State;
 use tokio::sync::Mutex;
 
 use xk_core::SessionManager;
+use xk_mcp::{McpState, SessionMeta};
 use xk_protocol::{ConnectionConfig, Protocol, SessionId};
 use xk_ssh::HostKeyPendingMap;
 
@@ -13,6 +14,7 @@ use xk_ssh::HostKeyPendingMap;
 #[tauri::command]
 pub async fn local_connect(
     state: State<'_, Arc<Mutex<SessionManager>>>,
+    mcp_state: State<'_, McpState>,
 ) -> Result<SessionId, String> {
     let config = ConnectionConfig {
         id: String::new(), // SessionManager 会生成
@@ -32,8 +34,26 @@ pub async fn local_connect(
         updated_at: 0,
     };
 
+    let name = config.name.clone();
+    let protocol = protocol_label(&config.protocol).to_string();
     let mut mgr = state.lock().await;
-    mgr.connect(config).await.map_err(|e| e.to_string())
+    let session_id = mgr.connect(config).await.map_err(|e| e.to_string())?;
+    let cmd_tx = mgr
+        .session_cmd_tx(&session_id)
+        .ok_or_else(|| format!("会话命令通道不存在: {session_id}"))?;
+    drop(mgr);
+
+    let mut mcp = mcp_state.lock().await;
+    mcp.add_session(
+        session_id.clone(),
+        SessionMeta {
+            name,
+            protocol,
+            state: "connected".into(),
+            cmd_tx,
+        },
+    );
+    Ok(session_id)
 }
 
 /// 向会话写入数据（用户键盘输入）
@@ -73,10 +93,29 @@ pub async fn session_disconnect(
 #[tauri::command]
 pub async fn ssh_connect(
     state: State<'_, Arc<Mutex<SessionManager>>>,
+    mcp_state: State<'_, McpState>,
     config: ConnectionConfig,
 ) -> Result<SessionId, String> {
+    let name = config.name.clone();
+    let protocol = protocol_label(&config.protocol).to_string();
     let mut mgr = state.lock().await;
-    mgr.connect(config).await.map_err(|e| e.to_string())
+    let session_id = mgr.connect(config).await.map_err(|e| e.to_string())?;
+    let cmd_tx = mgr
+        .session_cmd_tx(&session_id)
+        .ok_or_else(|| format!("会话命令通道不存在: {session_id}"))?;
+    drop(mgr);
+
+    let mut mcp = mcp_state.lock().await;
+    mcp.add_session(
+        session_id.clone(),
+        SessionMeta {
+            name,
+            protocol,
+            state: "connected".into(),
+            cmd_tx,
+        },
+    );
+    Ok(session_id)
 }
 
 /// 创建 FTP 文件会话
@@ -93,10 +132,29 @@ pub async fn ftp_connect(
 #[tauri::command]
 pub async fn telnet_connect(
     state: State<'_, Arc<Mutex<SessionManager>>>,
+    mcp_state: State<'_, McpState>,
     config: ConnectionConfig,
 ) -> Result<SessionId, String> {
+    let name = config.name.clone();
+    let protocol = protocol_label(&config.protocol).to_string();
     let mut mgr = state.lock().await;
-    mgr.connect(config).await.map_err(|e| e.to_string())
+    let session_id = mgr.connect(config).await.map_err(|e| e.to_string())?;
+    let cmd_tx = mgr
+        .session_cmd_tx(&session_id)
+        .ok_or_else(|| format!("会话命令通道不存在: {session_id}"))?;
+    drop(mgr);
+
+    let mut mcp = mcp_state.lock().await;
+    mcp.add_session(
+        session_id.clone(),
+        SessionMeta {
+            name,
+            protocol,
+            state: "connected".into(),
+            cmd_tx,
+        },
+    );
+    Ok(session_id)
 }
 
 /// 测试连接是否可达（连接 → 认证 → 立即断开）
@@ -127,6 +185,19 @@ pub async fn host_key_respond(
         let _ = tx.send(accept);
         Ok(())
     } else {
-        Err(format!("no pending host key verify for session: {session_id}"))
+        Err(format!(
+            "no pending host key verify for session: {session_id}"
+        ))
+    }
+}
+
+fn protocol_label(protocol: &Protocol) -> &'static str {
+    match protocol {
+        Protocol::Ssh => "ssh",
+        Protocol::Telnet => "telnet",
+        Protocol::Local => "local",
+        Protocol::Rdp => "rdp",
+        Protocol::Vnc => "vnc",
+        Protocol::Ftp => "ftp",
     }
 }

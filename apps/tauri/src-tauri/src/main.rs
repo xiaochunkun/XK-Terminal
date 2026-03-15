@@ -8,6 +8,7 @@ use tauri::Manager;
 
 use tokio::sync::{mpsc, Mutex};
 use xk_core::SessionManager;
+use xk_mcp::{new_mcp_state, McpHttpServer, McpState};
 use xk_protocol::new_transfer_control_map;
 use xk_ssh::HostKeyPendingMap;
 #[cfg(not(windows))]
@@ -24,6 +25,7 @@ fn main() {
 
     // 事件通道：Rust 核心 → Tauri 前端
     let (event_tx, event_rx) = mpsc::channel(1024);
+    let mcp_state: McpState = new_mcp_state();
 
     // 存储服务
     let config_dir = StorageService::default_config_dir().unwrap_or_else(|| {
@@ -62,15 +64,17 @@ fn main() {
 
     // 传输控制表（独立于 SessionManager 锁，避免死锁）
     let transfer_control_map = new_transfer_control_map();
+    let mcp_state_for_setup = mcp_state.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(manager)
-        .manage(host_key_pending)                  // HostKeyPendingMap — 独立于 SessionManager 锁
-        .manage(transfer_control_map)              // TransferControlMap — 传输暂停/取消
-        .manage(storage)                        // Arc<StorageService> — 存储命令使用
-        .manage(secrets)                        // Arc<dyn SecretStore> — 密钥命令使用
+        .manage(mcp_state.clone())
+        .manage(host_key_pending) // HostKeyPendingMap — 独立于 SessionManager 锁
+        .manage(transfer_control_map) // TransferControlMap — 传输暂停/取消
+        .manage(storage) // Arc<StorageService> — 存储命令使用
+        .manage(secrets) // Arc<dyn SecretStore> — 密钥命令使用
         .invoke_handler(tauri::generate_handler![
             commands::session::local_connect,
             commands::session::session_write,
@@ -121,10 +125,20 @@ fn main() {
             commands::monitor::monitor_collect,
             commands::monitor::batch_exec,
             commands::monitor::snapshot_capture,
+            commands::mcp::mcp_set_active_session,
+            commands::mcp::set_autostart,
+            commands::mcp::get_autostart,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             // 启动事件桥接
-            bridge::spawn_event_bridge(app.handle().clone(), event_rx);
+            bridge::spawn_event_bridge(app.handle().clone(), event_rx, mcp_state_for_setup.clone());
+
+            let mcp_state_clone = mcp_state_for_setup.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) = McpHttpServer::start(mcp_state_clone).await {
+                    tracing::error!(error = %err, "failed to start embedded MCP HTTP server");
+                }
+            });
 
             // Splashscreen → main 切换
             let handle = app.handle().clone();

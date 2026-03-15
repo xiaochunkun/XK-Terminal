@@ -225,6 +225,18 @@ export const api = {
   sessionDisconnect: (id: SessionId) =>
     invoke<void>('session_disconnect', { id }),
 
+  /** 同步当前 MCP 激活会话 */
+  mcpSetActiveSession: (sessionId: string | null) =>
+    invoke<void>('mcp_set_active_session', { sessionId }),
+
+  /** 设置开机自启动 */
+  setAutostart: (enabled: boolean) =>
+    invoke<void>('set_autostart', { enabled }),
+
+  /** 读取开机自启动状态 */
+  getAutostart: () =>
+    invoke<boolean>('get_autostart'),
+
   // ── 存储层 CRUD ──
 
   /** 获取所有连接配置 */

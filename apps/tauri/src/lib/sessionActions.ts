@@ -21,6 +21,7 @@ export async function openLocalTerminal(options?: {
       viewMode: 'terminal',
       connectionId: options?.connectionId,
     });
+    useSessionStore.getState().setActiveSession(sessionId);
     return true;
   } catch (err) {
     useToastStore.getState().show({ type: 'error', message: `创建终端失败: ${err}` });
@@ -102,6 +103,7 @@ export async function openConnectionSession(conn: ConnectionConfig) {
       connectionId: conn.id,
       viewMode,
     });
+    sessionStore.setActiveSession(sessionId);
     await updateConnection({ ...conn, updated_at: Date.now() }).catch(() => {});
   } catch (err) {
     sessionStore.removeSession(tempId);

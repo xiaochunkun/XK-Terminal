@@ -21,7 +21,9 @@ use xk_ftp::FtpSession;
 #[cfg(all(not(target_os = "android"), not(target_env = "ohos")))]
 use xk_local::LocalSession;
 use xk_protocol::TerminalSession;
-use xk_ssh::{HostKeyPendingMap, SftpFileManager, SshClientRef, SshSession, new_host_key_pending_map};
+use xk_ssh::{
+    new_host_key_pending_map, HostKeyPendingMap, SftpFileManager, SshClientRef, SshSession,
+};
 use xk_telnet::TelnetSession;
 
 use xk_ai::{AiService, ToolDefinition};
@@ -109,13 +111,13 @@ impl SessionManager {
                 // 从 SecretStore 解析凭据，注入到 config.auth_ref
                 self.resolve_ssh_auth(&mut config)?;
                 self.resolve_jump_host_auth(&mut config)?;
-                let (cmd_tx, client_ref) =
-                    SshSession::connect_with_ref(
-                        &config,
-                        self.event_tx.clone(),
-                        Some(self.known_hosts_path.clone()),
-                        Some(self.host_key_pending.clone()),
-                    ).await?;
+                let (cmd_tx, client_ref) = SshSession::connect_with_ref(
+                    &config,
+                    self.event_tx.clone(),
+                    Some(self.known_hosts_path.clone()),
+                    Some(self.host_key_pending.clone()),
+                )
+                .await?;
                 self.sessions.insert(
                     session_id.clone(),
                     SessionHandle {
@@ -215,6 +217,11 @@ impl SessionManager {
         self.sessions.contains_key(id)
     }
 
+    /// 克隆指定会话的命令发送通道，供外部只读接入使用。
+    pub fn session_cmd_tx(&self, id: &str) -> Option<mpsc::Sender<SessionCommand>> {
+        self.sessions.get(id).map(|handle| handle.cmd_tx.clone())
+    }
+
     // ── 文件管理（SFTP / FTP）──
 
     /// 为已有的 SSH 会话初始化 SFTP 子系统
@@ -233,11 +240,12 @@ impl SessionManager {
                 "SFTP only available for SSH sessions".into(),
             ));
         }
-        let client_ref = handle.ssh_client_ref.as_ref().ok_or_else(|| {
-            XkError::SftpError {
+        let client_ref = handle
+            .ssh_client_ref
+            .as_ref()
+            .ok_or_else(|| XkError::SftpError {
                 reason: "SSH client handle not available".into(),
-            }
-        })?;
+            })?;
         let sftp = SftpFileManager::from_ssh(client_ref).await?;
         handle.file_manager = Some(Arc::new(sftp));
         info!(session_id = %id, "SFTP initialized for SSH session");
@@ -358,11 +366,7 @@ impl SessionManager {
         local: &Path,
         control: Arc<TransferControl>,
     ) -> Result<()> {
-        let file_name = remote
-            .rsplit('/')
-            .next()
-            .unwrap_or(remote)
-            .to_string();
+        let file_name = remote.rsplit('/').next().unwrap_or(remote).to_string();
 
         // 下载到 .part 临时文件，完成后改名
         let temp_path = PathBuf::from(format!("{}.part", local.display()));
@@ -516,7 +520,11 @@ impl SessionManager {
             bytes_done += size;
 
             // 发送进度
-            let file_name = remote_path.rsplit('/').next().unwrap_or(remote_path).to_string();
+            let file_name = remote_path
+                .rsplit('/')
+                .next()
+                .unwrap_or(remote_path)
+                .to_string();
             let _ = self
                 .event_tx
                 .send(SessionEvent::TransferProgress {
@@ -550,11 +558,17 @@ impl SessionManager {
                 .await
                 .map_err(|e| XkError::Io(format!("read local dir: {e}")))?;
             while let Ok(Some(entry)) = read_dir.next_entry().await {
-                let ft = entry.file_type().await.map_err(|e| XkError::Io(e.to_string()))?;
+                let ft = entry
+                    .file_type()
+                    .await
+                    .map_err(|e| XkError::Io(e.to_string()))?;
                 if ft.is_dir() {
                     dirs_to_scan.push(entry.path());
                 } else {
-                    let meta = entry.metadata().await.map_err(|e| XkError::Io(e.to_string()))?;
+                    let meta = entry
+                        .metadata()
+                        .await
+                        .map_err(|e| XkError::Io(e.to_string()))?;
                     file_list.push((entry.path(), meta.len()));
                 }
             }
@@ -572,7 +586,9 @@ impl SessionManager {
 
         for (local_path, size) in &file_list {
             let local_str = local_path.to_string_lossy();
-            let rel = local_str.strip_prefix(local_prefix.as_ref()).unwrap_or(&local_str);
+            let rel = local_str
+                .strip_prefix(local_prefix.as_ref())
+                .unwrap_or(&local_str);
             let rel_unix = rel.replace('\\', "/");
             let remote_path = if remote_dir.ends_with('/') {
                 format!("{}{}", remote_dir.trim_end_matches('/'), rel_unix)
@@ -670,9 +686,7 @@ impl SessionManager {
         let auth_ref = &config.auth_ref;
 
         // 空值 → 无认证；已含前缀 → 已解析（如 test_connection 直传场景）
-        if auth_ref.is_empty()
-            || auth_ref.starts_with("password:")
-            || auth_ref.starts_with("key:")
+        if auth_ref.is_empty() || auth_ref.starts_with("password:") || auth_ref.starts_with("key:")
         {
             return Ok(());
         }
@@ -687,9 +701,7 @@ impl SessionManager {
                 if is_key_auth {
                     // 前端存储格式: JSON {"private_key_path":"...","passphrase":"..."|null}
                     // 转换为 key:<path>[:<passphrase>]
-                    if let Ok(parsed) =
-                        serde_json::from_str::<serde_json::Value>(&secret_value)
-                    {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&secret_value) {
                         let path = parsed["private_key_path"]
                             .as_str()
                             .unwrap_or("")
@@ -732,7 +744,10 @@ impl SessionManager {
             return Ok(());
         }
         // 已经是直传格式（test_connection 场景）
-        if matches!(&jump.auth, AuthMethod::Password { .. } | AuthMethod::Key { .. }) {
+        if matches!(
+            &jump.auth,
+            AuthMethod::Password { .. } | AuthMethod::Key { .. }
+        ) {
             return Ok(());
         }
 
@@ -742,9 +757,7 @@ impl SessionManager {
             Some(secret_value) => {
                 info!(auth_ref = %auth_ref, "resolved jump host auth from secret store");
                 if is_key_auth {
-                    if let Ok(parsed) =
-                        serde_json::from_str::<serde_json::Value>(&secret_value)
-                    {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&secret_value) {
                         let path = parsed["private_key_path"]
                             .as_str()
                             .unwrap_or("")
@@ -802,7 +815,9 @@ impl SessionManager {
             .get(id)
             .ok_or_else(|| XkError::SessionNotFound(id.to_string()))?;
         if handle.protocol != Protocol::Ssh {
-            return Err(XkError::Other("exec only supported for SSH sessions".into()));
+            return Err(XkError::Other(
+                "exec only supported for SSH sessions".into(),
+            ));
         }
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         handle
@@ -830,8 +845,12 @@ impl SessionManager {
 
     /// 启动端口转发隧道
     pub async fn start_tunnel(&mut self, rule: &PortForwardRule) -> Result<TunnelId> {
-        let ssh_ref =
-            tunnel::resolve_ssh_ref(&rule.transport, self.storage.as_ref(), self.secrets.as_ref()).await?;
+        let ssh_ref = tunnel::resolve_ssh_ref(
+            &rule.transport,
+            self.storage.as_ref(),
+            self.secrets.as_ref(),
+        )
+        .await?;
         self.tunnel_manager.start(rule, ssh_ref).await
     }
 
@@ -851,17 +870,12 @@ impl SessionManager {
     pub async fn monitor_collect(&self, id: &str) -> Result<xk_monitor::SystemMetrics> {
         let cmd = xk_monitor::collect_command();
         let exec_result = self.exec(id, cmd).await?;
-        xk_monitor::parse_metrics(&exec_result.stdout).ok_or_else(|| {
-            XkError::Other("failed to parse monitor metrics".into())
-        })
+        xk_monitor::parse_metrics(&exec_result.stdout)
+            .ok_or_else(|| XkError::Other("failed to parse monitor metrics".into()))
     }
 
     /// 批量执行命令（逐一 exec，收集结果）
-    pub async fn batch_exec(
-        &self,
-        ids: &[String],
-        cmd: &str,
-    ) -> Vec<(String, Result<ExecResult>)> {
+    pub async fn batch_exec(&self, ids: &[String], cmd: &str) -> Vec<(String, Result<ExecResult>)> {
         let mut results = Vec::with_capacity(ids.len());
         for id in ids {
             let result = self.exec(id, cmd).await;
@@ -871,10 +885,7 @@ impl SessionManager {
     }
 
     /// 快照采集：10 项系统信息
-    pub async fn snapshot_capture(
-        &self,
-        id: &str,
-    ) -> Result<Vec<SnapshotSection>> {
+    pub async fn snapshot_capture(&self, id: &str) -> Result<Vec<SnapshotSection>> {
         let sections = vec![
             ("system", "系统信息", "uname -a && uptime"),
             ("resources", "资源使用", "free -h && echo '---' && df -h"),

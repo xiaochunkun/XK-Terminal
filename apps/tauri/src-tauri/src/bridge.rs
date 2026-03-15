@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 use tracing::{debug, error};
 
+use xk_mcp::McpState;
 use xk_protocol::{SessionEvent, SessionState};
 
 /// 启动事件桥接后台任务
@@ -14,9 +15,23 @@ use xk_protocol::{SessionEvent, SessionState};
 /// - `session:data`   → payload: (session_id, Vec<u8>)
 /// - `session:state`  → payload: (session_id, state_string)
 /// - `session:closed` → payload: session_id
-pub fn spawn_event_bridge(app: AppHandle, mut event_rx: mpsc::Receiver<SessionEvent>) {
+pub fn spawn_event_bridge(
+    app: AppHandle,
+    mut event_rx: mpsc::Receiver<SessionEvent>,
+    mcp_state: McpState,
+) {
     tauri::async_runtime::spawn(async move {
         while let Some(event) = event_rx.recv().await {
+            {
+                let mut mcp = mcp_state.lock().await;
+                match &event {
+                    SessionEvent::Data(id, data) => mcp.handle_data(id, data),
+                    SessionEvent::StateChanged(id, state) => mcp.handle_state(id, state),
+                    SessionEvent::Closed(id) => mcp.handle_closed(id),
+                    _ => {}
+                }
+            }
+
             match event {
                 SessionEvent::Data(id, data) => {
                     if let Err(e) = app.emit("session:data", (&id, &data)) {
