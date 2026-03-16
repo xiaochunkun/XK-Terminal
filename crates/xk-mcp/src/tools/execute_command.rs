@@ -70,9 +70,13 @@ pub async fn call(state: McpState, arguments: serde_json::Value) -> Result<serde
         (session_id, buffer.cursor(), meta.cmd_tx.clone())
     };
 
+    // Use \r (CR) as line ending — on Windows ConPTY, \r simulates the Enter
+    // key while \n is a line-feed that triggers shell continuation mode (>>).
+    // On POSIX PTYs, \r is translated to \n by the terminal driver (ICRNL),
+    // so this is safe cross-platform.
     cmd_tx
         .send(SessionCommand::Write(
-            format!("{}\n", args.command).into_bytes(),
+            format!("{}\r", args.command).into_bytes(),
         ))
         .await
         .map_err(|_| anyhow!("session command channel closed"))?;
