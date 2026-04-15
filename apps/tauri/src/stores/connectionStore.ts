@@ -16,6 +16,8 @@ interface ConnectionStore {
   updateGroup: (id: string, patch: Partial<Group>) => Promise<void>;
   removeGroup: (id: string) => Promise<void>;
   toggleGroupCollapse: (id: string) => void;
+  reorderGroups: (fromId: string, targetId: string, position?: 'before' | 'after') => Promise<void>;
+
 
   moveConnectionToGroup: (connId: string, targetGroupId: string | null) => Promise<void>;
 
@@ -118,6 +120,26 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
     api.saveGroups(newGroups).catch(() => {});
   },
 
+  reorderGroups: async (fromId, targetId, position = 'before') => {
+    if (fromId === targetId) return;
+
+    const groups = [...get().groups];
+    const fromIndex = groups.findIndex((group) => group.id === fromId);
+    const targetIndex = groups.findIndex((group) => group.id === targetId);
+    if (fromIndex === -1 || targetIndex === -1) return;
+
+    const [movedGroup] = groups.splice(fromIndex, 1);
+    const normalizedTargetIndex = groups.findIndex((group) => group.id === targetId);
+    if (normalizedTargetIndex === -1) return;
+
+    const insertIndex = position === 'after' ? normalizedTargetIndex + 1 : normalizedTargetIndex;
+    groups.splice(insertIndex, 0, movedGroup);
+
+    await api.saveGroups(groups);
+    set({ groups });
+  },
+
+
   moveConnectionToGroup: async (connId, targetGroupId) => {
     const conn = get().connections.find((c) => c.id === connId);
     if (!conn || conn.group_id === targetGroupId) return;
@@ -134,3 +156,4 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
       .slice(0, limit);
   },
 }));
+

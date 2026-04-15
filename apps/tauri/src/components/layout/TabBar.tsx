@@ -1,9 +1,10 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useMemo } from 'react';
 import { useSessionStore } from '../../stores/sessionStore';
+import { useConnectionStore } from '../../stores/connectionStore';
 import { useToastStore } from '../../stores/toastStore';
 import { useUiStore } from '../../stores/uiStore';
 import { useSettingsStore } from '../../stores/settingsStore';
-import { api } from '../../lib/tauri';
+import { closeSession, reconnectSession } from '../../lib/sessionActions';
 import { writeClipboardText } from '../../lib/clipboard';
 import {
   IconClose,
@@ -17,6 +18,8 @@ import {
   IconCopy,
   IconRefresh,
   IconRepeat,
+  IconPin,
+  IconChevronDown,
   type IconProps,
 } from '../../lib/icons';
 import ContextMenu, { type ContextMenuItem } from '../shared/ContextMenu';
@@ -32,6 +35,8 @@ const protocolIcon: Record<string, React.ComponentType<IconProps>> = {
   vnc: IconConnVNC,
 };
 
+const MAX_VISIBLE_TABS = 8;
+
 export default function TabBar() {
   const activePanel = useUiStore((s) => s.activePanel);
   const settingsSection = useUiStore((s) => s.settingsSection);
@@ -41,25 +46,27 @@ export default function TabBar() {
     tabOrder,
     activeSessionId,
     broadcastMode,
+    pinnedSessionIds,
     setActiveSession,
-    addSession,
     removeSession,
-    updateSession,
     reorderTabs,
     toggleBroadcast,
+    togglePinSession,
     closeOtherSessions,
     closeRightSessions,
   } = useSessionStore();
 
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [overflowMenu, setOverflowMenu] = useState<{ x: number; y: number } | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const dragSrcId = useRef<string | null>(null);
   const showToast = useToastStore((s) => s.show);
+  const connections = useConnectionStore((s) => s.connections);
   const broadcastShortcut = getDisplayShortcut(resolveShortcutBindings(shortcutOverrides).toggle_broadcast);
 
   const handleClose = useCallback(
     (id: string) => {
-      api.sessionDisconnect(id).catch(() => {});
+      void closeSession(id);
       removeSession(id);
     },
     [removeSession],
@@ -68,7 +75,9 @@ export default function TabBar() {
   const handleCloseOthers = useCallback(
     (keepId: string) => {
       const closed = closeOtherSessions(keepId);
-      for (const id of closed) api.sessionDisconnect(id).catch(() => {});
+      for (const id of closed) {
+        void closeSession(id);
+      }
     },
     [closeOtherSessions],
   );
@@ -76,57 +85,21 @@ export default function TabBar() {
   const handleCloseRight = useCallback(
     (fromId: string) => {
       const closed = closeRightSessions(fromId);
-      for (const id of closed) api.sessionDisconnect(id).catch(() => {});
+      for (const id of closed) {
+        void closeSession(id);
+      }
     },
     [closeRightSessions],
   );
 
   const handleReconnect = useCallback(
     async (id: string) => {
-      const info = sessions[id];
-      if (!info?.connectionId) {
-        showToast({ type: 'error', message: '未找到对应的保存连接，无法重连' });
-        return;
-      }
-
-      try {
-        updateSession(id, { state: 'connecting' });
-        const conn = (await api.getConnections()).find((item) => item.id === info.connectionId);
-        if (!conn) {
-          throw new Error(`连接配置不存在: ${info.connectionId}`);
-        }
-
-        let sessionId: string;
-        if (conn.protocol === 'ftp') {
-          sessionId = await api.ftpConnect(conn);
-        } else if (conn.protocol === 'telnet') {
-          sessionId = await api.telnetConnect(conn);
-        } else if (conn.protocol === 'ssh') {
-          sessionId = await api.sshConnect(conn);
-        } else {
-          throw new Error(`当前协议不支持重连: ${conn.protocol}`);
-        }
-
-        const targetIndex = tabOrder.indexOf(id);
-        addSession(sessionId, {
-          id: sessionId,
-          name: conn.name,
-          protocol: conn.protocol,
-          state: 'connected',
-          connectionId: conn.id,
-          viewMode: conn.protocol === 'ftp' ? 'sftp' : 'terminal',
-        });
-        setActiveSession(sessionId);
-        if (targetIndex >= 0) {
-          reorderTabs(sessionId, targetIndex);
-        }
-        removeSession(id);
-      } catch (err) {
-        updateSession(id, { state: 'error' });
-        showToast({ type: 'error', message: `重新连接失败: ${err}` });
+      const ok = await reconnectSession(id);
+      if (!ok) {
+        showToast({ type: 'error', message: '重新连接未完成，请检查连接配置或日志' });
       }
     },
-    [addSession, removeSession, reorderTabs, sessions, setActiveSession, showToast, tabOrder, updateSession],
+    [showToast],
   );
 
   const handleContextMenu = useCallback(
@@ -171,6 +144,16 @@ export default function TabBar() {
     setDragOverIdx(null);
   }, []);
 
+  const orderedTabs = useMemo(() => {
+    const pinnedSet = new Set(pinnedSessionIds);
+    const pinned = tabOrder.filter((id) => pinnedSet.has(id));
+    const unpinned = tabOrder.filter((id) => !pinnedSet.has(id));
+    return [...pinned, ...unpinned];
+  }, [pinnedSessionIds, tabOrder]);
+
+  const visibleTabs = orderedTabs.slice(0, MAX_VISIBLE_TABS);
+  const overflowTabs = orderedTabs.slice(MAX_VISIBLE_TABS);
+
   if (activePanel === 'settings') {
     const section = getSettingsSection(settingsSection);
     const SectionIcon = section.icon;
@@ -195,9 +178,13 @@ export default function TabBar() {
   const ctxItems: ContextMenuItem[] = ctxMenu
     ? (() => {
         const info = sessions[ctxMenu.id];
-        const idx = tabOrder.indexOf(ctxMenu.id);
-        const hasRight = idx < tabOrder.length - 1;
-        const hasOthers = tabOrder.length > 1;
+        const idx = orderedTabs.indexOf(ctxMenu.id);
+        const hasRight = idx < orderedTabs.length - 1;
+        const hasOthers = orderedTabs.length > 1;
+        const isPinned = pinnedSessionIds.includes(ctxMenu.id);
+        const hostText = info?.connectionId
+          ? connections.find((item) => item.id === info.connectionId)?.host ?? null
+          : null;
         const canReconnect =
           !!info &&
           !!info.connectionId &&
@@ -224,12 +211,30 @@ export default function TabBar() {
           },
           { label: '', onClick: () => {}, separator: true },
           {
+            label: isPinned ? '取消固定标签' : '固定标签',
+            icon: IconPin,
+            onClick: () => togglePinSession(ctxMenu.id),
+          },
+          {
             label: '复制会话名称',
             icon: IconCopy,
             onClick: () => {
               if (info) writeClipboardText(info.name).catch(() => {});
             },
           },
+          ...(hostText
+            ? [
+                {
+                  label: '复制主机地址',
+                  icon: IconCopy,
+                  onClick: () => {
+                    writeClipboardText(hostText)
+                      .then(() => showToast({ type: 'success', message: '主机地址已复制到剪贴板' }))
+                      .catch(() => showToast({ type: 'error', message: '复制主机地址失败' }));
+                  },
+                },
+              ]
+            : []),
           ...(canReconnect
             ? [
                 {
@@ -244,6 +249,12 @@ export default function TabBar() {
         ];
       })()
     : [];
+
+  const overflowItems: ContextMenuItem[] = overflowTabs.map((id) => ({
+    label: `${pinnedSessionIds.includes(id) ? '📌 ' : ''}${sessions[id]?.name ?? id}`,
+    icon: protocolIcon[sessions[id]?.protocol ?? ''] ?? IconConnLocal,
+    onClick: () => setActiveSession(id),
+  }));
 
   return (
     <>
@@ -266,12 +277,13 @@ export default function TabBar() {
           </button>
         )}
 
-        {tabOrder.map((id, idx) => {
+        {visibleTabs.map((id, idx) => {
           const info = sessions[id];
           if (!info) return null;
           const active = id === activeSessionId;
-          const isConnecting = info.state === 'connecting';
+          const isConnecting = info.state === 'connecting' || info.state === 'reconnecting';
           const isDisconnected = info.state === 'disconnected' || info.state === 'error';
+          const isPinned = pinnedSessionIds.includes(id);
           const ProtoIcon = protocolIcon[info.protocol] ?? IconConnLocal;
           const showDropIndicator = dragOverIdx === idx && dragSrcId.current !== id;
 
@@ -292,17 +304,20 @@ export default function TabBar() {
                 ${active ? 'bg-bg text-text' : 'bg-bg-deep text-text3 hover:text-text2 hover:bg-bg-surface'}
               `}
             >
-              {/* Drop indicator */}
               {showDropIndicator && (
                 <span className="absolute left-0 top-1 bottom-1 w-[2px] bg-primary rounded-full" />
               )}
 
-              {/* Active indicator */}
               {active && (
                 <span className="absolute top-0 left-0 right-0 h-[2px] bg-primary" />
               )}
 
-              {/* Icon: spinner when connecting, protocol icon otherwise */}
+              {isPinned && (
+                <span className="absolute right-1.5 top-1.5 text-primary/80 opacity-70 group-hover:opacity-100">
+                  <IconPin size={10} />
+                </span>
+              )}
+
               {isConnecting ? (
                 <IconLoader size={14} className="shrink-0 animate-spin" />
               ) : (
@@ -314,10 +329,10 @@ export default function TabBar() {
 
               <span className={`text-sm truncate flex-1 ${isDisconnected ? 'opacity-50' : ''}`}>
                 {info.name}
-                {isDisconnected && ' (断开)'}
+                {info.state === 'reconnecting' && ' (重连中)'}
+                {info.state !== 'reconnecting' && isDisconnected && ' (断开)'}
               </span>
 
-              {/* Close button */}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -332,6 +347,18 @@ export default function TabBar() {
             </div>
           );
         })}
+
+        {overflowTabs.length > 0 && (
+          <button
+            onClick={(e) => setOverflowMenu({ x: e.clientX, y: e.clientY })}
+            className="shrink-0 px-3 h-full flex items-center gap-1.5 border-l border-border text-text3
+              hover:text-text2 hover:bg-bg-surface transition-colors"
+            title={`还有 ${overflowTabs.length} 个标签已收纳`}
+          >
+            <span className="text-xs">+{overflowTabs.length}</span>
+            <IconChevronDown size={12} />
+          </button>
+        )}
       </div>
 
       {/* Tab context menu */}
@@ -341,6 +368,15 @@ export default function TabBar() {
           y={ctxMenu.y}
           items={ctxItems}
           onClose={() => setCtxMenu(null)}
+        />
+      )}
+
+      {overflowMenu && (
+        <ContextMenu
+          x={overflowMenu.x}
+          y={overflowMenu.y}
+          items={overflowItems}
+          onClose={() => setOverflowMenu(null)}
         />
       )}
     </>

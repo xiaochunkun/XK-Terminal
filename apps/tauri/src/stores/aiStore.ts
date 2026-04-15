@@ -1,9 +1,9 @@
 import { create } from 'zustand';
 import {
   api,
+  type AiChatResponse,
   type AiConfig,
   type AppSettings,
-  type AiChatResponse,
   type ChatMessage,
   type ExecResult,
   type Role,
@@ -31,23 +31,35 @@ export interface UiChatMessage {
   timestamp: number;
 }
 
-interface AiStore {
+export interface AiConversation {
+  id: string;
+  title: string;
   messages: UiChatMessage[];
+  updatedAt: number;
+  boundSessionId: string | null;
+}
+
+interface AiStore {
+  conversations: AiConversation[];
+  activeConversationId: string | null;
   loading: boolean;
-  sessionId: string | null;
   executingCommand: string | null;
   currentRunId: number | null;
 
-  setSessionId: (id: string | null) => void;
+  createConversation: () => string;
+  switchConversation: (id: string) => void;
+  deleteConversation: (id: string) => void;
+  clearConversation: (id?: string) => void;
+  setConversationSessionId: (id: string, sessionId: string | null) => void;
   sendMessage: (content: string, config: AiConfig, apiKey: string) => Promise<void>;
   handleToolCalls: (
+    conversationId: string,
     toolCalls: ToolCall[],
     config: AiConfig,
     apiKey: string,
     runId: number,
   ) => Promise<void>;
   stopConversation: () => void;
-  clearMessages: () => void;
   runInspection: (config: AiConfig, apiKey: string) => Promise<void>;
 }
 
@@ -57,9 +69,14 @@ interface AiStore {
 
 let msgSeq = 0;
 let runSeq = 0;
+let convSeq = 0;
 
 function nextMsgId(): string {
   return `msg-${Date.now()}-${++msgSeq}`;
+}
+
+function nextConversationId(): string {
+  return `conv-${Date.now()}-${++convSeq}`;
 }
 
 function getMaxToolRounds(): number {
@@ -88,6 +105,73 @@ function buildDeniedResult(reason: string): ExecResult {
   };
 }
 
+function buildConversationTitle(messages: UiChatMessage[]): string {
+  const firstUser = messages.find((m) => m.role === 'user' && m.content.trim());
+  if (!firstUser) return '新对话';
+  return firstUser.content.trim().slice(0, 30) || '新对话';
+}
+
+function createEmptyConversation(): AiConversation {
+  const now = Date.now();
+  return {
+    id: nextConversationId(),
+    title: '新对话',
+    messages: [],
+    updatedAt: now,
+    boundSessionId: null,
+  };
+}
+
+function ensureConversationExists(conversations: AiConversation[]): AiConversation[] {
+  return conversations.length > 0 ? conversations : [createEmptyConversation()];
+}
+
+function limitRecentConversations(conversations: AiConversation[]): AiConversation[] {
+  return [...conversations]
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 8);
+}
+
+function updateConversation(
+  conversations: AiConversation[],
+  id: string,
+  updater: (conversation: AiConversation) => AiConversation,
+): AiConversation[] {
+  return conversations.map((conversation) => (
+    conversation.id === id ? updater(conversation) : conversation
+  ));
+}
+
+function getConversationById(
+  conversations: AiConversation[],
+  id: string | null,
+): AiConversation | null {
+  if (!id) return null;
+  return conversations.find((conversation) => conversation.id === id) ?? null;
+}
+
+function getActiveConversation(
+  state: Pick<AiStore, 'conversations' | 'activeConversationId'>,
+): AiConversation | null {
+  return getConversationById(state.conversations, state.activeConversationId);
+}
+
+function appendMessagesToConversation(
+  conversations: AiConversation[],
+  id: string,
+  nextMessages: UiChatMessage[],
+): AiConversation[] {
+  return updateConversation(conversations, id, (conversation) => {
+    const messages = [...conversation.messages, ...nextMessages];
+    return {
+      ...conversation,
+      messages,
+      title: buildConversationTitle(messages),
+      updatedAt: Date.now(),
+    };
+  });
+}
+
 /** Convert store UiChatMessages to API ChatMessages for the request */
 function toApiMessages(messages: UiChatMessage[]): ChatMessage[] {
   return messages.map((m) => {
@@ -99,20 +183,69 @@ function toApiMessages(messages: UiChatMessage[]): ChatMessage[] {
   });
 }
 
+const initialConversation = createEmptyConversation();
+
 // ---------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------
 
 export const useAiStore = create<AiStore>((set, get) => ({
-  messages: [],
+  conversations: [initialConversation],
+  activeConversationId: initialConversation.id,
   loading: false,
-  sessionId: null,
   executingCommand: null,
   currentRunId: null,
 
-  setSessionId: (id) => set({ sessionId: id }),
+  createConversation: () => {
+    const conversation = createEmptyConversation();
+    set((state) => ({
+      conversations: limitRecentConversations([conversation, ...state.conversations]),
+      activeConversationId: conversation.id,
+    }));
+    return conversation.id;
+  },
 
-  clearMessages: () => set({ messages: [] }),
+  switchConversation: (id) => set((state) => ({
+    activeConversationId: state.conversations.some((conversation) => conversation.id === id)
+      ? id
+      : state.activeConversationId,
+  })),
+
+  deleteConversation: (id) => set((state) => {
+    const filtered = state.conversations.filter((conversation) => conversation.id !== id);
+    const ensured = ensureConversationExists(filtered);
+    const sorted = limitRecentConversations(ensured);
+    const activeConversationId = state.activeConversationId === id
+      ? sorted[0]?.id ?? null
+      : getConversationById(sorted, state.activeConversationId)?.id ?? sorted[0]?.id ?? null;
+
+    return {
+      conversations: sorted,
+      activeConversationId,
+    };
+  }),
+
+  clearConversation: (id) => set((state) => {
+    const targetId = id ?? state.activeConversationId;
+    if (!targetId) return state;
+
+    return {
+      conversations: updateConversation(state.conversations, targetId, (conversation) => ({
+        ...conversation,
+        messages: [],
+        title: '新对话',
+        updatedAt: Date.now(),
+      })),
+    };
+  }),
+
+  setConversationSessionId: (id, sessionId) => set((state) => ({
+    conversations: updateConversation(state.conversations, id, (conversation) => ({
+      ...conversation,
+      boundSessionId: sessionId,
+      updatedAt: conversation.updatedAt,
+    })),
+  })),
 
   stopConversation: () => {
     const { currentRunId, loading } = get();
@@ -124,26 +257,33 @@ export const useAiStore = create<AiStore>((set, get) => ({
   },
 
   sendMessage: async (content, config, apiKey) => {
-    const { messages, sessionId } = get();
-    const runId = ++runSeq;
+    const state = get();
+    const activeConversation = getActiveConversation(state);
+    if (!activeConversation) return;
 
-    // Append user message
+    const runId = ++runSeq;
+    const conversationId = activeConversation.id;
     const userMsg: UiChatMessage = {
       id: nextMsgId(),
       role: 'user',
       content,
       timestamp: Date.now(),
     };
-    set({ messages: [...messages, userMsg], loading: true, currentRunId: runId });
+
+    set((current) => ({
+      conversations: appendMessagesToConversation(current.conversations, conversationId, [userMsg]),
+      loading: true,
+      currentRunId: runId,
+    }));
 
     try {
-      const apiMessages = toApiMessages([...get().messages]);
-      const useTools = sessionId !== null;
+      const latestConversation = getConversationById(get().conversations, conversationId);
+      const apiMessages = toApiMessages(latestConversation?.messages ?? []);
+      const useTools = (latestConversation?.boundSessionId ?? null) !== null;
 
       const resp: AiChatResponse = await api.aiChat(config, apiKey, apiMessages, useTools);
       if (get().currentRunId !== runId) return;
 
-      // Append assistant message
       const assistantMsg: UiChatMessage = {
         id: nextMsgId(),
         role: 'assistant',
@@ -152,15 +292,15 @@ export const useAiStore = create<AiStore>((set, get) => ({
         toolCalls: resp.tool_calls ?? undefined,
         timestamp: Date.now(),
       };
-      set((s) => ({ messages: [...s.messages, assistantMsg] }));
 
-      // If there are tool calls, handle them
+      set((current) => ({
+        conversations: appendMessagesToConversation(current.conversations, conversationId, [assistantMsg]),
+      }));
+
       if (resp.tool_calls && resp.tool_calls.length > 0) {
-        await get().handleToolCalls(resp.tool_calls, config, apiKey, runId);
-      } else {
-        if (get().currentRunId === runId) {
-          set({ loading: false, currentRunId: null });
-        }
+        await get().handleToolCalls(conversationId, resp.tool_calls, config, apiKey, runId);
+      } else if (get().currentRunId === runId) {
+        set({ loading: false, currentRunId: null });
       }
     } catch (err) {
       if (get().currentRunId === runId) {
@@ -171,8 +311,9 @@ export const useAiStore = create<AiStore>((set, get) => ({
     }
   },
 
-  handleToolCalls: async (toolCalls, config, apiKey, runId) => {
-    const { sessionId } = get();
+  handleToolCalls: async (conversationId, toolCalls, config, apiKey, runId) => {
+    const conversation = getConversationById(get().conversations, conversationId);
+    const sessionId = conversation?.boundSessionId ?? null;
     if (!sessionId) {
       if (get().currentRunId === runId) {
         set({ loading: false, currentRunId: null });
@@ -189,7 +330,6 @@ export const useAiStore = create<AiStore>((set, get) => ({
     while (isRunActive() && currentToolCalls.length > 0 && round < maxToolRounds) {
       round++;
 
-      // Execute each tool call
       for (const tc of currentToolCalls) {
         if (!isRunActive()) return;
 
@@ -214,8 +354,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
             resultContent = denyReason;
           } else {
             if (policy.decision === 'ask') {
-              const sessionName =
-                useSessionStore.getState().sessions[sessionId]?.name ?? sessionId;
+              const sessionName = useSessionStore.getState().sessions[sessionId]?.name ?? sessionId;
               const approved = await useAiPermissionStore.getState().openRequest({
                 id: tc.id,
                 sessionId,
@@ -227,7 +366,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
               if (!isRunActive()) return;
 
               if (!approved) {
-                const denyReason = `权限拒绝：你已拒绝本次命令执行。`;
+                const denyReason = '权限拒绝：你已拒绝本次命令执行。';
                 execResult = buildDeniedResult(denyReason);
                 resultContent = denyReason;
               }
@@ -253,7 +392,6 @@ export const useAiStore = create<AiStore>((set, get) => ({
           set({ executingCommand: null });
         }
 
-        // Append tool result message
         const toolMsg: UiChatMessage = {
           id: nextMsgId(),
           role: 'tool',
@@ -263,14 +401,17 @@ export const useAiStore = create<AiStore>((set, get) => ({
           execResult,
           timestamp: Date.now(),
         };
-        set((s) => ({ messages: [...s.messages, toolMsg] }));
+
+        set((state) => ({
+          conversations: appendMessagesToConversation(state.conversations, conversationId, [toolMsg]),
+        }));
       }
 
       if (!isRunActive()) return;
 
-      // Send updated conversation back to AI
       try {
-        const apiMessages = toApiMessages(get().messages);
+        const latestConversation = getConversationById(get().conversations, conversationId);
+        const apiMessages = toApiMessages(latestConversation?.messages ?? []);
         const resp: AiChatResponse = await api.aiChat(config, apiKey, apiMessages, true);
         if (!isRunActive()) return;
 
@@ -282,9 +423,11 @@ export const useAiStore = create<AiStore>((set, get) => ({
           toolCalls: resp.tool_calls ?? undefined,
           timestamp: Date.now(),
         };
-        set((s) => ({ messages: [...s.messages, assistantMsg] }));
 
-        // Check if AI wants more tool calls
+        set((state) => ({
+          conversations: appendMessagesToConversation(state.conversations, conversationId, [assistantMsg]),
+        }));
+
         currentToolCalls = resp.tool_calls ?? [];
       } catch (err) {
         if (!isRunActive()) return;
@@ -295,17 +438,17 @@ export const useAiStore = create<AiStore>((set, get) => ({
     }
 
     if (isRunActive() && currentToolCalls.length > 0 && round >= maxToolRounds) {
-      set((s) => ({
-        messages: [
-          ...s.messages,
-          {
-            id: nextMsgId(),
-            role: 'assistant',
-            content: `本次分析在 ${maxToolRounds} 轮工具调用后被中止，AI 还没来得及输出最终结论。你可以继续追问“基于上面的结果给出总结和建议”，或在设置里调大工具调用轮次上限。`,
-            timestamp: Date.now(),
-          },
-        ],
+      const maxRoundMessage: UiChatMessage = {
+        id: nextMsgId(),
+        role: 'assistant',
+        content: `本次分析在 ${maxToolRounds} 轮工具调用后被中止，AI 还没来得及输出最终结论。你可以继续追问“基于上面的结果给出总结和建议”，或在设置里调大工具调用轮次上限。`,
+        timestamp: Date.now(),
+      };
+
+      set((state) => ({
+        conversations: appendMessagesToConversation(state.conversations, conversationId, [maxRoundMessage]),
       }));
+
       useToastStore.getState().show({
         type: 'error',
         message: `AI 已达到最多 ${maxToolRounds} 轮工具调用，最终总结可能未完成`,
@@ -318,6 +461,12 @@ export const useAiStore = create<AiStore>((set, get) => ({
   },
 
   runInspection: async (config, apiKey) => {
+    const activeConversation = getActiveConversation(get());
+    if (!activeConversation?.boundSessionId) {
+      useToastStore.getState().show({ type: 'error', message: '请先关联 SSH 会话' });
+      return;
+    }
+
     const inspectionPrompt = [
       '请对当前服务器进行全面智能巡检，依次执行以下命令并综合分析：',
       '1. `uname -a` — 系统内核信息',

@@ -16,12 +16,21 @@ import {
   IconEdit,
   IconTrash,
   IconCopy,
+  IconScissors,
+  IconClipboardPaste,
   IconFolderPlus,
   IconFilePlus,
   IconTransfer,
+  IconRefresh,
   type IconProps,
 } from '../../lib/icons';
 import ContextMenu, { type ContextMenuItem } from '../shared/ContextMenu';
+import EmptyState from '../ui/EmptyState';
+
+type ContextMenuState =
+  | { x: number; y: number; type: 'entry'; entry: FileEntry }
+  | { x: number; y: number; type: 'directory' };
+
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -74,6 +83,10 @@ interface FileListProps {
   onCompress?: (paths: string[]) => void;
   onDecompress?: (entry: FileEntry) => void;
   onChmod?: (entry: FileEntry) => void;
+  onRename?: (path: string, currentName: string) => void;
+  onCopy?: (paths: string[]) => void;
+  onCut?: (paths: string[]) => void;
+  onPaste?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -91,11 +104,17 @@ export default function FileList({
   onCompress,
   onDecompress,
   onChmod,
+  onRename,
+  onCopy,
+  onCut,
+  onPaste,
 }: FileListProps) {
   const browser = useSftpStore((s) => s.browsers[sessionId]);
-  const { selectItem, selectAll, setSort, navigate } = useSftpStore();
+  const clipboard = useSftpStore((s) => s.clipboard);
+  const { selectItem, selectAll, clearSelection, setSort, navigate, refresh } = useSftpStore();
 
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+
 
   const fontSz = useSettingsStore((s) => s.settings.font_size);
   const scale = (fontSz || 14) / 14;
@@ -142,33 +161,93 @@ export default function FileList({
     [sessionId, navigate, onOpenFile],
   );
 
-  // 右键菜单
-  const handleContextMenu = useCallback(
+  // 文件项右键菜单
+  const handleEntryContextMenu = useCallback(
     (e: React.MouseEvent, entry: FileEntry) => {
       e.preventDefault();
+      e.stopPropagation();
       // 如果右键的条目不在选中集里，先选中它
       if (!selectedPaths.has(entry.path)) {
         selectItem(sessionId, entry.path, 'single');
       }
-      setCtxMenu({ x: e.clientX, y: e.clientY, entry });
+      setCtxMenu({ x: e.clientX, y: e.clientY, type: 'entry', entry });
     },
     [sessionId, selectedPaths, selectItem],
   );
 
-  // Ctrl+A 全选
+  // 空白区域右键菜单
+  const handleDirectoryContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget) return;
+      e.preventDefault();
+      clearSelection(sessionId);
+      setCtxMenu({ x: e.clientX, y: e.clientY, type: 'directory' });
+    },
+    [sessionId, clearSelection],
+  );
+
+
+  // Ctrl+A 全选, Ctrl+C 复制, Ctrl+X 剪切, Ctrl+V 粘贴
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key === 'a') {
         e.preventDefault();
         selectAll(sessionId);
+      } else if (mod && e.key === 'c' && onCopy) {
+        const sel = [...selectedPaths];
+        if (sel.length > 0) {
+          e.preventDefault();
+          onCopy(sel);
+        }
+      } else if (mod && e.key === 'x' && onCut) {
+        const sel = [...selectedPaths];
+        if (sel.length > 0) {
+          e.preventDefault();
+          onCut(sel);
+        }
+      } else if (mod && e.key === 'v' && onPaste && clipboard) {
+        e.preventDefault();
+        onPaste();
       }
     },
-    [sessionId, selectAll],
+    [sessionId, selectedPaths, selectAll, onCopy, onCut, onPaste, clipboard],
   );
 
   // 构建右键菜单项
   const ctxItems: ContextMenuItem[] = useMemo(() => {
     if (!ctxMenu) return [];
+
+    if (ctxMenu.type === 'directory') {
+      return [
+        ...(onPaste ? [{
+          label: clipboard ? `粘贴（${clipboard.paths.length} 个项目）` : '粘贴',
+          icon: IconClipboardPaste,
+          disabled: !clipboard,
+          onClick: () => onPaste(),
+        }] : []),
+        { label: '', onClick: () => {}, separator: true },
+        {
+          label: '新建文件夹',
+          icon: IconFolderPlus,
+          onClick: () => onNewFolder?.(),
+        },
+        {
+          label: '新建文件',
+          icon: IconFilePlus,
+          onClick: () => onNewFile?.(),
+        },
+        { label: '', onClick: () => {}, separator: true },
+        {
+          label: '刷新',
+          icon: IconRefresh,
+          onClick: () => {
+            void refresh(sessionId);
+          },
+        },
+      ];
+    }
+
     const entry = ctxMenu.entry;
     const selected = [...selectedPaths];
     return [
@@ -229,6 +308,23 @@ export default function FileList({
         onClick: () => writeClipboardText(entry.path).catch(() => {}),
       },
       { label: '', onClick: () => {}, separator: true },
+      ...(onCopy ? [{
+        label: '复制',
+        icon: IconCopy,
+        onClick: () => onCopy(selected.length > 0 ? selected : [entry.path]),
+      }] : []),
+      ...(onCut ? [{
+        label: '剪切',
+        icon: IconScissors,
+        onClick: () => onCut(selected.length > 0 ? selected : [entry.path]),
+      }] : []),
+      ...(onPaste ? [{
+        label: clipboard ? `粘贴（${clipboard.paths.length} 个项目）` : '粘贴',
+        icon: IconClipboardPaste,
+        disabled: !clipboard,
+        onClick: () => onPaste(),
+      }] : []),
+      { label: '', onClick: () => {}, separator: true },
       {
         label: '删除',
         icon: IconTrash,
@@ -236,7 +332,8 @@ export default function FileList({
         onClick: () => onDelete?.(selected.length > 0 ? selected : [entry.path]),
       },
     ];
-  }, [ctxMenu, selectedPaths, sessionId, navigate, onOpenFile, onDownload, onNewFolder, onNewFile, onDelete, onTransfer, onCompress, onDecompress, onChmod]);
+  }, [ctxMenu, selectedPaths, sessionId, navigate, refresh, onOpenFile, onDownload, onNewFolder, onNewFile, onDelete, onTransfer, onCompress, onDecompress, onChmod, onRename, onCopy, onCut, onPaste, clipboard]);
+
 
   // 排序箭头
   const SortArrow = ({ field }: { field: SortField }) => {
@@ -258,9 +355,10 @@ export default function FileList({
 
   if (entries.length === 0) {
     return (
-      <div className="flex-1 flex items-center justify-center text-text3 text-xs">
-        此目录为空
-      </div>
+      <EmptyState
+        icon={<IconFolder size={32} />}
+        title="此目录为空"
+      />
     );
   }
 
@@ -269,8 +367,11 @@ export default function FileList({
       <div
         className="flex-1 overflow-auto focus:outline-none"
         tabIndex={0}
+        data-testid="sftp-file-list"
         onKeyDown={handleKeyDown}
+        onContextMenu={handleDirectoryContextMenu}
       >
+
         {/* 表头 */}
         <div className="sticky top-0 z-10 flex items-center bg-bg-surface border-b border-border text-xs text-text3 select-none" style={{ height: rowH }}>
           <button
@@ -303,7 +404,8 @@ export default function FileList({
               key={entry.path}
               onClick={(e) => handleClick(e, entry)}
               onDoubleClick={() => handleDoubleClick(entry)}
-              onContextMenu={(e) => handleContextMenu(e, entry)}
+              onContextMenu={(e) => handleEntryContextMenu(e, entry)}
+
               style={{ height: rowH, ...(selected ? { backgroundColor: 'rgba(71,134,65,0.72)' } : {}) }}
               className={`flex items-center text-xs cursor-default transition-colors
                 ${selected

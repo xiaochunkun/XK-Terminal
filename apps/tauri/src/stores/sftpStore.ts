@@ -8,6 +8,17 @@ import { useToastStore } from './toastStore';
 
 export type SortField = 'name' | 'size' | 'modified';
 
+export type ClipboardMode = 'copy' | 'cut';
+
+export interface ClipboardState {
+  /** 被复制/剪切的源路径 */
+  paths: string[];
+  /** 复制 or 剪切 */
+  mode: ClipboardMode;
+  /** 来源 sessionId */
+  sessionId: string;
+}
+
 export interface BrowserState {
   currentPath: string;
   entries: FileEntry[];
@@ -22,6 +33,8 @@ export interface BrowserState {
 
 interface SftpStore {
   browsers: Record<string, BrowserState>;
+  /** 文件剪贴板（跨 session 共享，用于复制/剪切后粘贴） */
+  clipboard: ClipboardState | null;
 
   initBrowser: (sessionId: string) => void;
   navigate: (sessionId: string, path: string) => Promise<void>;
@@ -34,6 +47,10 @@ interface SftpStore {
   clearSelection: (sessionId: string) => void;
   setSort: (sessionId: string, field: SortField, asc: boolean) => void;
   removeBrowser: (sessionId: string) => void;
+  /** 设置剪贴板（复制或剪切） */
+  setClipboard: (sessionId: string, paths: string[], mode: ClipboardMode) => void;
+  /** 清空剪贴板 */
+  clearClipboard: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -88,6 +105,7 @@ function parentPath(p: string): string {
 
 export const useSftpStore = create<SftpStore>((set, get) => ({
   browsers: {},
+  clipboard: null,
 
   initBrowser: (sessionId) => {
     set((s) => {
@@ -371,7 +389,18 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
   removeBrowser: (sessionId) => {
     set((s) => {
       const { [sessionId]: _, ...rest } = s.browsers;
-      return { browsers: rest };
+      // 如果剪贴板属于被移除的 session，清空它
+      const clipboard = s.clipboard?.sessionId === sessionId ? null : s.clipboard;
+      return { browsers: rest, clipboard };
     });
+  },
+
+  setClipboard: (sessionId, paths, mode) => {
+    if (paths.length === 0) return;
+    set({ clipboard: { paths, mode, sessionId } });
+  },
+
+  clearClipboard: () => {
+    set({ clipboard: null });
   },
 }));

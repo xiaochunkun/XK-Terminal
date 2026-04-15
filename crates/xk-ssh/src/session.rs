@@ -19,7 +19,12 @@ use xk_protocol::{
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::auth;
-use crate::host_key::{HostKeyPendingMap, RemoteForwardMap, SshClientHandler, new_remote_forward_map, PTY_CHANNEL_UNSET};
+use crate::host_key::{
+    CloseEventGate, DisconnectKind, HostKeyPendingMap, RemoteForwardMap, SshClientHandler,
+    new_remote_forward_map, normalize_disconnect_reason, PTY_CHANNEL_UNSET,
+};
+
+
 
 /// SSH 客户端句柄包装（供外部按需初始化 SFTP / 端口转发）
 pub struct SshClientRef {
@@ -87,10 +92,72 @@ const CONNECT_TIMEOUT_SECS: u64 = 15;
 /// 必须 >= host_key.rs 中 request_user_confirmation 的 60s 超时
 const HANDSHAKE_TIMEOUT_SECS: u64 = 75;
 
+/// 空闲保活间隔（秒）
+const KEEPALIVE_INTERVAL_SECS: u64 = 30;
+
+/// 连续多少次保活无响应后判定连接失活
+const KEEPALIVE_MAX_MISSES: usize = 3;
+
+
 /// SSH 终端会话（工厂类型，实际会话生命周期由 Actor task 管理）
 pub struct SshSession;
 
+pub(crate) fn build_ssh_client_config() -> client::Config {
+    client::Config {
+        keepalive_interval: Some(std::time::Duration::from_secs(KEEPALIVE_INTERVAL_SECS)),
+        keepalive_max: KEEPALIVE_MAX_MISSES,
+        ..Default::default()
+    }
+}
+
+fn log_connection_failure(
+    session_id: &str,
+    host: &str,
+    port: u16,
+    username: &str,
+    kind: DisconnectKind,
+    source: &'static str,
+    reason: &str,
+) {
+    warn!(
+        session_id = %session_id,
+        host = %host,
+        port,
+        username = %username,
+        disconnect_kind = kind.as_str(),
+        source,
+        user_initiated = false,
+        reason = %normalize_disconnect_reason(reason),
+        "SSH connection stage failed"
+    );
+}
+
+fn log_jump_host_failure(
+    jump: &JumpHost,
+    target_host: &str,
+    target_port: u16,
+    username: &str,
+    kind: DisconnectKind,
+    source: &'static str,
+    reason: &str,
+) {
+    warn!(
+        jump_host = %jump.host,
+        jump_port = jump.port,
+        target_host = %target_host,
+        target_port,
+        username = %username,
+        disconnect_kind = kind.as_str(),
+        source,
+        user_initiated = false,
+        reason = %normalize_disconnect_reason(reason),
+        "SSH jump-host stage failed"
+    );
+}
+
+
 impl SshSession {
+
     /// 内部连接实现，返回 (cmd_tx, client_ref)
     async fn connect_impl(
         config: &ConnectionConfig,
@@ -103,7 +170,18 @@ impl SshSession {
         let port = config.port;
         let username = config.username.clone();
 
-        info!(session_id = %session_id, host = %host, port, "starting SSH connection");
+        info!(
+            session_id = %session_id,
+            host = %host,
+            port,
+            username = %username,
+            disconnect_kind = DisconnectKind::CommandChannelClosed.as_str(),
+            source = "ssh_connect_start",
+            user_initiated = false,
+            reason = "connection_start",
+            "starting SSH connection"
+        );
+
 
         // ── 1. 通知 Connecting 状态 ──
         let _ = event_tx
@@ -114,13 +192,14 @@ impl SshSession {
             .await;
 
         // ── 2. 建立 TCP + SSH 握手（支持跳板机）──
-        let ssh_config = Arc::new(client::Config {
-            ..Default::default()
-        });
+        let ssh_config = Arc::new(build_ssh_client_config());
+
 
         let remote_fwd_map = new_remote_forward_map();
         let pty_channel_id = Arc::new(AtomicU32::new(PTY_CHANNEL_UNSET));
+        let close_event_gate = Arc::new(CloseEventGate::default());
         let handler = SshClientHandler {
+
             session_id: session_id.clone(),
             event_tx: event_tx.clone(),
             host: host.clone(),
@@ -129,7 +208,9 @@ impl SshSession {
             host_key_pending: host_key_pending.clone(),
             remote_forwards: remote_fwd_map.clone(),
             pty_channel_id: Arc::clone(&pty_channel_id),
+            close_event_gate: Arc::clone(&close_event_gate),
         };
+
 
         let (mut handle, jump_handle) = if let Some(ref jump) = config.jump_host {
             // 通过跳板机连接
@@ -141,6 +222,15 @@ impl SshSession {
             {
                 Ok(Ok((h, jh))) => (h, Some(jh)),
                 Ok(Err(e)) => {
+                    log_connection_failure(
+                        &session_id,
+                        &host,
+                        port,
+                        &username,
+                        DisconnectKind::JumpHostConnectFailed,
+                        "ssh_connect_via_jump_host",
+                        &e.to_string(),
+                    );
                     let _ = event_tx
                         .send(SessionEvent::StateChanged(
                             session_id.clone(),
@@ -154,6 +244,15 @@ impl SshSession {
                         host: host.clone(),
                         port,
                     };
+                    log_connection_failure(
+                        &session_id,
+                        &host,
+                        port,
+                        &username,
+                        DisconnectKind::ConnectTimedOut,
+                        "ssh_connect_via_jump_host_timeout",
+                        &err.to_string(),
+                    );
                     let _ = event_tx
                         .send(SessionEvent::StateChanged(
                             session_id.clone(),
@@ -162,6 +261,7 @@ impl SshSession {
                         .await;
                     return Err(err);
                 }
+
             }
         } else {
             // 直连：可能需要主机密钥用户确认时使用更长的超时
@@ -187,6 +287,15 @@ impl SshSession {
                     } else {
                         XkError::Other(format!("SSH connect error: {e}"))
                     };
+                    log_connection_failure(
+                        &session_id,
+                        &host,
+                        port,
+                        &username,
+                        DisconnectKind::ConnectFailed,
+                        "ssh_connect_direct",
+                        &err.to_string(),
+                    );
                     let _ = event_tx
                         .send(SessionEvent::StateChanged(
                             session_id.clone(),
@@ -200,6 +309,15 @@ impl SshSession {
                         host: host.clone(),
                         port,
                     };
+                    log_connection_failure(
+                        &session_id,
+                        &host,
+                        port,
+                        &username,
+                        DisconnectKind::ConnectTimedOut,
+                        "ssh_connect_direct_timeout",
+                        &err.to_string(),
+                    );
                     let _ = event_tx
                         .send(SessionEvent::StateChanged(
                             session_id.clone(),
@@ -208,14 +326,36 @@ impl SshSession {
                         .await;
                     return Err(err);
                 }
+
             };
             (h, None)
         };
 
+        info!(
+            session_id = %session_id,
+            host = %host,
+            port,
+            username = %username,
+            disconnect_kind = DisconnectKind::HostKeyAccepted.as_str(),
+            source = "ssh_connect_transport_ready",
+            user_initiated = false,
+            reason = "ssh transport established",
+            "SSH transport established"
+        );
         // ── 3. 认证 ──
+
         let auth_method = resolve_auth_from_config(config);
 
         if let Err(e) = auth::authenticate(&mut handle, &username, &auth_method).await {
+            log_connection_failure(
+                &session_id,
+                &host,
+                port,
+                &username,
+                DisconnectKind::AuthFailed,
+                "ssh_authenticate",
+                &e.to_string(),
+            );
             let _ = event_tx
                 .send(SessionEvent::StateChanged(
                     session_id.clone(),
@@ -225,7 +365,24 @@ impl SshSession {
             return Err(e);
         }
 
-        info!(session_id = %session_id, "SSH authenticated successfully");
+
+        info!(
+            session_id = %session_id,
+            host = %host,
+            port,
+            username = %username,
+            disconnect_kind = DisconnectKind::HostKeyAccepted.as_str(),
+            source = "ssh_authenticate_success",
+            user_initiated = false,
+            reason = match auth_method {
+                AuthMethod::Password { .. } => "password authentication succeeded",
+                AuthMethod::Key { .. } => "key authentication succeeded",
+                AuthMethod::None => "authentication succeeded without explicit auth method",
+            },
+            "SSH authenticated successfully"
+        );
+
+
 
         // ── 3.5 包装 client handle 供外部 SFTP 初始化使用 ──
         let client_handle = Arc::new(Mutex::new(handle));
@@ -239,11 +396,35 @@ impl SshSession {
         let channel = client_handle.lock().await
             .channel_open_session()
             .await
-            .map_err(|e| XkError::ChannelError {
-                reason: format!("open session channel: {e}"),
+            .map_err(|e| {
+                let err = XkError::ChannelError {
+                    reason: format!("open session channel: {e}"),
+                };
+                log_connection_failure(
+                    &session_id,
+                    &host,
+                    port,
+                    &username,
+                    DisconnectKind::ChannelOpenFailed,
+                    "ssh_channel_open_session",
+                    &err.to_string(),
+                );
+                err
             })?;
+        info!(
+            session_id = %session_id,
+            host = %host,
+            port,
+            username = %username,
+            disconnect_kind = DisconnectKind::ChannelOpenFailed.as_str(),
+            source = "ssh_channel_open_session_success",
+            user_initiated = false,
+            reason = "session channel opened",
+            "SSH session channel opened"
+        );
 
         // 记录 PTY channel ID，使 handler 的 data 回调只转发该 channel 的数据
+
         pty_channel_id.store(u32::from(channel.id()), Ordering::Relaxed);
 
         channel
@@ -257,11 +438,36 @@ impl SshSession {
                 &[],
             )
             .await
-            .map_err(|e| XkError::ChannelError {
-                reason: format!("request pty: {e}"),
+            .map_err(|e| {
+                let err = XkError::ChannelError {
+                    reason: format!("request pty: {e}"),
+                };
+                log_connection_failure(
+                    &session_id,
+                    &host,
+                    port,
+                    &username,
+                    DisconnectKind::PtyRequestFailed,
+                    "ssh_request_pty",
+                    &err.to_string(),
+                );
+                err
             })?;
+        info!(
+            session_id = %session_id,
+            host = %host,
+            port,
+            username = %username,
+            disconnect_kind = DisconnectKind::PtyRequestFailed.as_str(),
+            source = "ssh_request_pty_success",
+            user_initiated = false,
+            reason = "pty request succeeded",
+            "SSH PTY requested successfully"
+        );
+
 
         // ── 4.5 Agent 转发（可选）──
+
         if config.forward_agent {
             if let Err(e) = channel.agent_forward(false).await {
                 warn!(session_id = %session_id, error = %e, "agent forwarding request failed (non-fatal)");
@@ -273,17 +479,43 @@ impl SshSession {
         channel
             .request_shell(false)
             .await
-            .map_err(|e| XkError::ChannelError {
-                reason: format!("request shell: {e}"),
+            .map_err(|e| {
+                let err = XkError::ChannelError {
+                    reason: format!("request shell: {e}"),
+                };
+                log_connection_failure(
+                    &session_id,
+                    &host,
+                    port,
+                    &username,
+                    DisconnectKind::ShellRequestFailed,
+                    "ssh_request_shell",
+                    &err.to_string(),
+                );
+                err
             })?;
+        info!(
+            session_id = %session_id,
+            host = %host,
+            port,
+            username = %username,
+            disconnect_kind = DisconnectKind::ShellRequestFailed.as_str(),
+            source = "ssh_request_shell_success",
+            user_initiated = false,
+            reason = "shell request succeeded",
+            "SSH shell requested successfully"
+        );
+
 
         // ── 5. 通知 Connected ──
+
         let _ = event_tx
             .send(SessionEvent::StateChanged(
                 session_id.clone(),
                 SessionState::Connected,
             ))
             .await;
+
 
         // ── 6. 创建命令通道 ──
         let (cmd_tx, cmd_rx) = mpsc::channel::<SessionCommand>(256);
@@ -292,8 +524,17 @@ impl SshSession {
         let actor_sid = session_id.clone();
         let actor_event_tx = event_tx.clone();
         tokio::spawn(async move {
-            command_loop(cmd_rx, channel, client_handle, actor_event_tx, actor_sid).await;
+            command_loop(
+                cmd_rx,
+                channel,
+                client_handle,
+                actor_event_tx,
+                actor_sid,
+                close_event_gate,
+            )
+            .await;
         });
+
 
         Ok((cmd_tx, client_ref))
     }
@@ -323,7 +564,8 @@ impl SshSession {
 
         info!(label = %label, host = %host, port, "starting handle-only SSH connection for tunnel");
 
-        let ssh_config = Arc::new(client::Config::default());
+        let ssh_config = Arc::new(build_ssh_client_config());
+
 
         // 创建 dummy event channel（隧道专用连接不需要终端事件）
         let (dummy_tx, _dummy_rx) = mpsc::channel(16);
@@ -337,7 +579,9 @@ impl SshSession {
             host_key_pending: host_key_pending.clone(),
             remote_forwards: remote_fwd_map.clone(),
             pty_channel_id: Arc::new(AtomicU32::new(PTY_CHANNEL_UNSET)),
+            close_event_gate: Arc::new(CloseEventGate::default()),
         };
+
 
         let (mut handle, jump_handle) = if let Some(ref jump) = config.jump_host {
             match tokio::time::timeout(
@@ -347,9 +591,37 @@ impl SshSession {
             .await
             {
                 Ok(Ok((h, jh))) => (h, Some(jh)),
-                Ok(Err(e)) => return Err(e),
-                Err(_) => return Err(XkError::ConnectionTimeout { host, port }),
+                Ok(Err(e)) => {
+                    log_connection_failure(
+                        label,
+                        &host,
+                        port,
+                        &username,
+                        DisconnectKind::JumpHostConnectFailed,
+                        "ssh_tunnel_connect_via_jump_host",
+                        &e.to_string(),
+                    );
+                    return Err(e);
+                }
+                Err(_) => {
+                    let err = XkError::ConnectionTimeout {
+                        host: host.clone(),
+                        port,
+                    };
+                    log_connection_failure(
+                        label,
+                        &host,
+                        port,
+                        &username,
+                        DisconnectKind::ConnectTimedOut,
+                        "ssh_tunnel_connect_via_jump_host_timeout",
+                        &err.to_string(),
+                    );
+                    return Err(err);
+                }
+
             }
+
         } else {
             let timeout_secs = if host_key_pending.is_some() {
                 HANDSHAKE_TIMEOUT_SECS
@@ -365,19 +637,55 @@ impl SshSession {
             {
                 Ok(Ok(h)) => h,
                 Ok(Err(e)) => {
-                    return Err(XkError::Other(format!(
+                    let err = XkError::Other(format!(
                         "tunnel SSH connect error: {e}"
-                    )));
+                    ));
+                    log_connection_failure(
+                        label,
+                        &host,
+                        port,
+                        &username,
+                        DisconnectKind::ConnectFailed,
+                        "ssh_tunnel_connect_direct",
+                        &err.to_string(),
+                    );
+                    return Err(err);
                 }
                 Err(_) => {
-                    return Err(XkError::ConnectionTimeout { host, port });
+                    let err = XkError::ConnectionTimeout {
+                        host: host.clone(),
+                        port,
+                    };
+                    log_connection_failure(
+                        label,
+                        &host,
+                        port,
+                        &username,
+                        DisconnectKind::ConnectTimedOut,
+                        "ssh_tunnel_connect_direct_timeout",
+                        &err.to_string(),
+                    );
+                    return Err(err);
                 }
             };
+
             (h, None)
         };
 
         let auth_method = resolve_auth_from_config(config);
-        auth::authenticate(&mut handle, &username, &auth_method).await?;
+        if let Err(e) = auth::authenticate(&mut handle, &username, &auth_method).await {
+            log_connection_failure(
+                label,
+                &host,
+                port,
+                &username,
+                DisconnectKind::AuthFailed,
+                "ssh_tunnel_authenticate",
+                &e.to_string(),
+            );
+            return Err(e);
+        }
+
 
         info!(label = %label, "tunnel SSH handle authenticated");
 
@@ -440,7 +748,9 @@ async fn connect_via_jump_host(
         host_key_pending: None,
         remote_forwards: new_remote_forward_map(),
         pty_channel_id: Arc::new(AtomicU32::new(PTY_CHANNEL_UNSET)),
+        close_event_gate: Arc::new(CloseEventGate::default()),
     };
+
 
     let mut jump_handle = client::connect(
         jump_config,
@@ -448,18 +758,55 @@ async fn connect_via_jump_host(
         jump_handler,
     )
     .await
-    .map_err(|e| XkError::Other(format!("jump host SSH connect error: {e}")))?;
+    .map_err(|e| {
+        let err = XkError::Other(format!("jump host SSH connect error: {e}"));
+        log_jump_host_failure(
+            jump,
+            target_host,
+            target_port,
+            &jump.username,
+            DisconnectKind::JumpHostConnectFailed,
+            "ssh_jump_host_connect",
+            &err.to_string(),
+        );
+        err
+    })?;
 
     // ── 2. 认证跳板机 ──
-    auth::authenticate(&mut jump_handle, &jump.username, &jump.auth).await?;
+    auth::authenticate(&mut jump_handle, &jump.username, &jump.auth)
+        .await
+        .map_err(|e| {
+            log_jump_host_failure(
+                jump,
+                target_host,
+                target_port,
+                &jump.username,
+                DisconnectKind::JumpHostAuthFailed,
+                "ssh_jump_host_authenticate",
+                &e.to_string(),
+            );
+            e
+        })?;
     info!(jump_host = %jump.host, "jump host authenticated");
 
     // ── 3. 打开 direct-tcpip 到目标 ──
     let channel = jump_handle
         .channel_open_direct_tcpip(target_host, target_port as u32, "127.0.0.1", 0)
         .await
-        .map_err(|e| XkError::ChannelError {
-            reason: format!("jump host direct-tcpip to {target_host}:{target_port}: {e}"),
+        .map_err(|e| {
+            let err = XkError::ChannelError {
+                reason: format!("jump host direct-tcpip to {target_host}:{target_port}: {e}"),
+            };
+            log_jump_host_failure(
+                jump,
+                target_host,
+                target_port,
+                &jump.username,
+                DisconnectKind::JumpHostChannelOpenFailed,
+                "ssh_jump_host_channel_open_direct_tcpip",
+                &err.to_string(),
+            );
+            err
         })?;
 
     let stream = channel.into_stream();
@@ -467,7 +814,20 @@ async fn connect_via_jump_host(
     // ── 4. 在 channel stream 上建立目标 SSH ──
     let target_handle = client::connect_stream(target_config, stream, target_handler)
         .await
-        .map_err(|e| XkError::Other(format!("target SSH over jump host: {e}")))?;
+        .map_err(|e| {
+            let err = XkError::Other(format!("target SSH over jump host: {e}"));
+            log_jump_host_failure(
+                jump,
+                target_host,
+                target_port,
+                &jump.username,
+                DisconnectKind::ConnectFailed,
+                "ssh_jump_host_target_connect_stream",
+                &err.to_string(),
+            );
+            err
+        })?;
+
 
     info!(target = format!("{target_host}:{target_port}"), "target SSH established via jump host");
     Ok((target_handle, jump_handle))
@@ -510,15 +870,25 @@ async fn command_loop(
     handle: Arc<Mutex<client::Handle<SshClientHandler>>>,
     event_tx: mpsc::Sender<SessionEvent>,
     session_id: SessionId,
+    close_event_gate: Arc<CloseEventGate>,
 ) {
     while let Some(cmd) = cmd_rx.recv().await {
         match cmd {
             SessionCommand::Write(data) => {
                 if let Err(e) = channel.data(&data[..]).await {
-                    error!(session_id = %session_id, error = %e, "SSH channel write error");
+                    let reason = normalize_disconnect_reason(&e.to_string());
+                    error!(
+                        session_id = %session_id,
+                        disconnect_kind = DisconnectKind::ChannelWriteFailed.as_str(),
+                        source = "ssh_command_write",
+                        user_initiated = false,
+                        reason = %reason,
+                        "SSH disconnected"
+                    );
                     break;
                 }
             }
+
             SessionCommand::Resize { cols, rows } => {
                 debug!(session_id = %session_id, cols, rows, "resize SSH pty");
                 // russh window_change: want_reply, term_width, term_height, pix_width, pix_height
@@ -535,30 +905,55 @@ async fn command_loop(
                 let _ = resp.send(result);
             }
             SessionCommand::Disconnect => {
-                info!(session_id = %session_id, "disconnecting SSH session");
-                let _ = channel.eof().await;
-                let _ = handle.lock().await
-                    .disconnect(russh::Disconnect::ByApplication, "user disconnect", "")
-                    .await;
+                info!(
+                    session_id = %session_id,
+                    disconnect_kind = DisconnectKind::UserRequested.as_str(),
+                    source = "ssh_command_disconnect",
+                    user_initiated = true,
+                    reason = "user disconnect",
+                    "SSH disconnect requested"
+                );
+                close_event_gate.mark_user_disconnect_requested();
                 let _ = event_tx
                     .send(SessionEvent::StateChanged(
                         session_id.clone(),
-                        SessionState::Disconnected {
-                            reason: Some("user disconnected".into()),
-                        },
+                        SessionState::Disconnecting,
                     ))
+                    .await;
+                let _ = channel.eof().await;
+                let _ = handle
+                    .lock()
+                    .await
+                    .disconnect(russh::Disconnect::ByApplication, "user disconnect", "")
                     .await;
                 break;
             }
+
         }
     }
 
-    // 通知会话关闭
-    let _ = event_tx
-        .send(SessionEvent::Closed(session_id.clone()))
-        .await;
-    debug!(session_id = %session_id, "SSH command loop ended");
+    if !close_event_gate.is_user_disconnect_requested() && close_event_gate.take_closed_event_slot() {
+        info!(
+            session_id = %session_id,
+            disconnect_kind = DisconnectKind::CommandChannelClosed.as_str(),
+            source = "ssh_command_loop_end",
+            user_initiated = false,
+            reason = "command loop ended",
+            "SSH disconnected"
+        );
+        let _ = event_tx
+            .send(SessionEvent::Closed(session_id.clone()))
+            .await;
+    }
+    debug!(
+        session_id = %session_id,
+        user_disconnect = close_event_gate.is_user_disconnect_requested(),
+        "SSH command loop ended"
+    );
+
 }
+
+
 
 /// 通过独立 channel 执行远程命令（非交互式）
 async fn exec_command(

@@ -16,13 +16,13 @@ export default function MonitorPanel() {
   const startPolling = useMonitorStore((s) => s.startPolling);
   const stopPolling = useMonitorStore((s) => s.stopPolling);
   const getHistory = useMonitorStore((s) => s.getHistory);
-  // subscribe to metricsHistory changes so getHistory re-renders
   useMonitorStore((s) => s.metricsHistory);
 
   const activeSession = activeSessionId ? sessions[activeSessionId] : null;
   const isSsh = activeSession?.protocol === 'ssh' && activeSession?.state === 'connected';
   const history = activeSessionId ? getHistory(activeSessionId) : [];
   const latest = history.length > 0 ? history[history.length - 1] : null;
+  const refreshedAt = latest ? formatRelativeTime(latest.timestamp) : null;
 
   useEffect(() => {
     if (isSsh && activeSessionId) {
@@ -43,23 +43,54 @@ export default function MonitorPanel() {
   return (
     <div className="flex flex-col h-full -mx-3 -mt-3">
       <div className="px-3 pt-3 pb-2 border-b border-border">
-        <h3 className="text-xs font-semibold text-text2 uppercase tracking-wider">
-          实时监控
-        </h3>
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-xs font-semibold text-text2 uppercase tracking-wider">
+            实时监控
+          </h3>
+          {refreshedAt && (
+            <span className="text-[10px] text-text3">最近刷新：{refreshedAt}</span>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-4">
-        {/* 概览卡片 */}
         {latest && (
-          <div className="grid grid-cols-2 gap-2">
-            <MetricCard label="CPU" value={`${latest.cpu_percent.toFixed(1)}%`} color={colorForPercent(latest.cpu_percent)} />
-            <MetricCard label="内存" value={`${latest.mem_percent.toFixed(1)}%`} sub={`${latest.mem_used_mb.toFixed(0)}/${latest.mem_total_mb.toFixed(0)} MB`} color={colorForPercent(latest.mem_percent)} />
-            <MetricCard label="磁盘" value={`${latest.disk_percent.toFixed(1)}%`} color={colorForPercent(latest.disk_percent)} />
-            <MetricCard label="负载" value={latest.load_avg} color="text-primary" />
-          </div>
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <MetricCard label="CPU" value={`${latest.cpu_percent.toFixed(1)}%`} color={colorForPercent(latest.cpu_percent)} />
+              <MetricCard label="内存" value={`${latest.mem_percent.toFixed(1)}%`} sub={`${latest.mem_used_mb.toFixed(0)}/${latest.mem_total_mb.toFixed(0)} MB`} color={colorForPercent(latest.mem_percent)} />
+              <MetricCard label="磁盘" value={`${latest.disk_percent.toFixed(1)}%`} color={colorForPercent(latest.disk_percent)} />
+              <MetricCard label="负载" value={latest.load_avg} color="text-primary" />
+              <MetricCard label="运行时间" value={latest.uptime || '未知'} color="text-text" />
+              <MetricCard label="采样点" value={`${history.length}`} sub="最近 60 个点" color="text-text" />
+            </div>
+
+            <ProcessSection
+              title="CPU 占用 Top 5"
+              metricLabel="CPU"
+              metricUnit="%"
+              items={latest.top_cpu_processes.map((item) => ({
+                pid: item.pid,
+                name: item.name,
+                primary: `${item.value.toFixed(1)}%`,
+                secondary: `PID ${item.pid}`,
+              }))}
+            />
+
+            <ProcessSection
+              title="内存占用 Top 5"
+              metricLabel="内存"
+              metricUnit="MB"
+              items={latest.top_mem_processes.map((item) => ({
+                pid: item.pid,
+                name: item.name,
+                primary: `${item.memory_mb.toFixed(0)} MB`,
+                secondary: `${item.value.toFixed(1)}% · PID ${item.pid}`,
+              }))}
+            />
+          </>
         )}
 
-        {/* 折线图 */}
         {history.length > 1 && <MetricsChart data={history} />}
 
         {!latest && (
@@ -83,4 +114,51 @@ function MetricCard({ label, value, sub, color }: {
       {sub && <div className="text-[10px] text-text3">{sub}</div>}
     </div>
   );
+}
+
+function ProcessSection({
+  title,
+  metricLabel,
+  metricUnit: _metricUnit,
+  items,
+}: {
+  title: string;
+  metricLabel: string;
+  metricUnit: string;
+  items: Array<{ pid: number; name: string; primary: string; secondary: string }>;
+}) {
+  return (
+    <section className="rounded-lg border border-border bg-bg-surface/30 p-3 space-y-2">
+      <div className="flex items-center justify-between">
+        <h4 className="text-[11px] font-semibold text-text2 uppercase tracking-wide">{title}</h4>
+        <span className="text-[10px] text-text3">按{metricLabel}排序</span>
+      </div>
+      {items.length > 0 ? (
+        <div className="space-y-1.5">
+          {items.map((item, index) => (
+            <div key={`${title}-${item.pid}-${index}`} className="flex items-center justify-between gap-3 rounded-md bg-bg/40 px-2.5 py-2">
+              <div className="min-w-0">
+                <div className="text-xs text-text truncate">{index + 1}. {item.name}</div>
+                <div className="text-[10px] text-text3 truncate">{item.secondary}</div>
+              </div>
+              <div className="text-xs font-mono text-primary shrink-0">{item.primary}</div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="text-[11px] text-text3">暂无可用进程数据</div>
+      )}
+    </section>
+  );
+}
+
+function formatRelativeTime(timestamp: string): string {
+  const diffMs = Math.max(0, Date.now() - new Date(timestamp).getTime());
+  const seconds = Math.floor(diffMs / 1000);
+  if (seconds < 1) return '刚刚';
+  if (seconds < 60) return `${seconds} 秒前`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} 小时前`;
 }

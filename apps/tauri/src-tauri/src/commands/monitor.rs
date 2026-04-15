@@ -11,6 +11,14 @@ use xk_core::{SessionManager, SnapshotSection, SystemMetrics};
 // ── Monitor ──
 
 #[derive(Debug, Clone, Serialize)]
+pub struct TopProcessPayload {
+    pub pid: u32,
+    pub name: String,
+    pub value: f64,
+    pub memory_mb: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct MetricsPayload {
     pub timestamp: String,
     pub cpu_percent: f64,
@@ -19,8 +27,11 @@ pub struct MetricsPayload {
     pub mem_total_mb: f64,
     pub disk_percent: f64,
     pub load_avg: String,
+    pub uptime: String,
     pub net_rx_bytes: u64,
     pub net_tx_bytes: u64,
+    pub top_cpu_processes: Vec<TopProcessPayload>,
+    pub top_mem_processes: Vec<TopProcessPayload>,
 }
 
 impl From<SystemMetrics> for MetricsPayload {
@@ -33,8 +44,29 @@ impl From<SystemMetrics> for MetricsPayload {
             mem_total_mb: m.mem_total_mb,
             disk_percent: m.disk_percent,
             load_avg: m.load_avg,
+            uptime: m.uptime,
             net_rx_bytes: m.net_rx_bytes,
             net_tx_bytes: m.net_tx_bytes,
+            top_cpu_processes: m
+                .top_cpu_processes
+                .into_iter()
+                .map(|item| TopProcessPayload {
+                    pid: item.pid,
+                    name: item.name,
+                    value: item.value,
+                    memory_mb: item.memory_mb,
+                })
+                .collect(),
+            top_mem_processes: m
+                .top_mem_processes
+                .into_iter()
+                .map(|item| TopProcessPayload {
+                    pid: item.pid,
+                    name: item.name,
+                    value: item.value,
+                    memory_mb: item.memory_mb,
+                })
+                .collect(),
         }
     }
 }

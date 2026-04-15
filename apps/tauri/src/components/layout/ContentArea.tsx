@@ -46,74 +46,85 @@ export default function ContentArea() {
     }
   }, [tabOrder, removeBrowser]);
 
-  if (activePanel === 'settings') {
-    return <SettingsWorkspace />;
-  }
+  const showSettings = activePanel === 'settings';
+  const hasSessions = tabOrder.length > 0;
 
-  if (tabOrder.length === 0) {
-    return <WelcomePage />;
-  }
-
+  // 始终保持终端 DOM 挂载，通过 CSS display 切换可见性。
+  // 避免 xterm.js 实例被卸载导致终端历史内容丢失。
   return (
     <div className="flex-1 bg-bg overflow-hidden relative flex flex-col">
-      {tabOrder.map((id) => {
-        const info = sessions[id];
-        if (!info) return null;
-        const isActive = id === activeSessionId;
-        const isFtp = info.protocol === 'ftp';
-        const hasTerminal = !isFtp; // SSH, local, telnet all have terminal
-        const hasSftp = info.protocol === 'ssh' || isFtp; // only SSH + FTP have file view
-        const viewMode = info.viewMode ?? 'terminal';
-        const showTerminal = hasTerminal && viewMode === 'terminal';
-        const showSftp = hasSftp && (isFtp || viewMode === 'sftp');
-        const editing = editingFiles[id] ?? null;
+      {/* 设置界面（单独的层，独立于标签页体系） */}
+      {showSettings && <SettingsWorkspace />}
 
-        return (
-          <div
-            key={id}
-            className="absolute inset-0 flex flex-col"
-            style={{ display: isActive ? 'flex' : 'none' }}
-          >
-            {/* SSH 会话的视图切换按钮（仅 SSH 有终端+文件双视图） */}
-            {info.protocol === 'ssh' && (
-              <ViewSwitcher
-                viewMode={viewMode}
-                onSwitch={() => toggleViewMode(id)}
-                shortcutLabel={shortcutLabel}
-              />
-            )}
+      {/* 无会话时的欢迎页 */}
+      {!showSettings && !hasSessions && <WelcomePage />}
 
-            {/* 终端视图（SSH / local / telnet） */}
-            {hasTerminal && (
+      {/* 标签页内容：即使被 settings 遮挡也保持挂载 */}
+      {hasSessions && (
+        <div
+          className="absolute inset-0 flex flex-col"
+          style={{ display: showSettings ? 'none' : 'flex' }}
+        >
+          {tabOrder.map((id) => {
+            const info = sessions[id];
+            if (!info) return null;
+            const isActive = id === activeSessionId;
+            const isFtp = info.protocol === 'ftp';
+            const hasTerminal = !isFtp; // SSH, local, telnet all have terminal
+            const hasSftp = info.protocol === 'ssh' || isFtp; // only SSH + FTP have file view
+            const viewMode = info.viewMode ?? 'terminal';
+            const showTerminal = hasTerminal && viewMode === 'terminal';
+            const showSftp = hasSftp && (isFtp || viewMode === 'sftp');
+            const editing = editingFiles[id] ?? null;
+
+            return (
               <div
-                className="flex-1 min-h-0"
-                style={{ display: showTerminal ? 'block' : 'none' }}
+                key={id}
+                className="absolute inset-0 flex flex-col"
+                style={{ display: isActive ? 'flex' : 'none' }}
               >
-                <TerminalPane sessionId={id} active={isActive && showTerminal} />
-              </div>
-            )}
-
-            {/* SFTP/文件视图（SSH + FTP） */}
-            {showSftp && (
-              <div className="flex-1 min-h-0 flex flex-col">
-                {editing ? (
-                  <FileEditor
-                    sessionId={id}
-                    filePath={editing.path}
-                    fileName={editing.name}
-                    onClose={() => handleCloseEditor(id)}
-                  />
-                ) : (
-                  <FileExplorer
-                    sessionId={id}
-                    onOpenFile={(entry) => handleOpenFile(id, entry)}
+                {/* SSH 会话的视图切换按钮（仅 SSH 有终端+文件双视图） */}
+                {info.protocol === 'ssh' && (
+                  <ViewSwitcher
+                    viewMode={viewMode}
+                    onSwitch={() => toggleViewMode(id)}
+                    shortcutLabel={shortcutLabel}
                   />
                 )}
+
+                {/* 终端视图（SSH / local / telnet） */}
+                {hasTerminal && (
+                  <div
+                    className="flex-1 min-h-0"
+                    style={{ display: showTerminal ? 'block' : 'none' }}
+                  >
+                    <TerminalPane sessionId={id} active={isActive && showTerminal} />
+                  </div>
+                )}
+
+                {/* SFTP/文件视图（SSH + FTP） */}
+                {showSftp && (
+                  <div className="flex-1 min-h-0 flex flex-col">
+                    {editing ? (
+                      <FileEditor
+                        sessionId={id}
+                        filePath={editing.path}
+                        fileName={editing.name}
+                        onClose={() => handleCloseEditor(id)}
+                      />
+                    ) : (
+                      <FileExplorer
+                        sessionId={id}
+                        onOpenFile={(entry) => handleOpenFile(id, entry)}
+                      />
+                    )}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        );
-      })}
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

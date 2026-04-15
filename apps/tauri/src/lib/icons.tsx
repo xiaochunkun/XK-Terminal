@@ -119,6 +119,27 @@ export const IconClipboard = createIcon(
   </>
 );
 
+export const IconClipboardPaste = createIcon(
+  <>
+    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+    <rect x="8" y="2" width="8" height="4" rx="1"/>
+    <path d="M12 11h6"/>
+    <path d="M12 16h6"/>
+    <path d="M8 11h.01"/>
+    <path d="M8 16h.01"/>
+  </>
+);
+
+export const IconScissors = createIcon(
+  <>
+    <circle cx="6" cy="6" r="3"/>
+    <circle cx="6" cy="18" r="3"/>
+    <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+    <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+    <line x1="8.12" y1="8.12" x2="12" y2="12"/>
+  </>
+);
+
 export const IconClose = createIcon(
   <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth={1.2} strokeLinecap="round"/>,
   '0 0 12 12',
@@ -255,6 +276,24 @@ export const IconEdit = createIcon(
   <>
     <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
     <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+  </>
+);
+
+export const IconEdit3 = createIcon(
+  <>
+    <path d="M12 20h9"/>
+    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+  </>
+);
+
+export const IconArrowsMove = createIcon(
+  <>
+    <polyline points="5 9 2 12 5 15"/>
+    <polyline points="9 5 12 2 15 5"/>
+    <polyline points="15 19 12 22 9 19"/>
+    <polyline points="19 9 22 12 19 15"/>
+    <line x1="2" y1="12" x2="22" y2="12"/>
+    <line x1="12" y1="2" x2="12" y2="22"/>
   </>
 );
 
@@ -403,6 +442,15 @@ export const IconPause = createIcon(
     <rect x="6" y="4" width="4" height="16"/>
     <rect x="14" y="4" width="4" height="16"/>
   </>
+);
+
+export const IconPin = createIcon(
+  <>
+    <path d="M12 17v5"/>
+    <path d="M8 3h8l-1 5 3 3v1H6v-1l3-3-1-5z"/>
+  </>,
+  '0 0 24 24',
+  { strokeWidth: 1.7 }
 );
 
 export const IconPlay = createIcon(
@@ -555,14 +603,14 @@ export const IconZap = createIcon(
 export type IconName =
   | 'ai' | 'alert' | 'alertCircle' | 'batch' | 'brain' | 'camera'
   | 'checkAll' | 'checkCircle' | 'chevronDown' | 'chevronLeft' | 'chevronRight'
-  | 'chevronUp' | 'clipboard' | 'close' | 'cornerUpLeft'
+  | 'chevronUp' | 'clipboard' | 'clipboardPaste' | 'scissors' | 'close' | 'cornerUpLeft'
   | 'cloud' | 'code' | 'connections' | 'connFTP' | 'connLocal' | 'connRDP'
   | 'connSSH' | 'connTelnet' | 'connVNC' | 'container' | 'copy'
-  | 'database' | 'docker' | 'download' | 'edit' | 'fileArchive'
+  | 'database' | 'docker' | 'download' | 'edit' | 'edit3' | 'arrowsMove' | 'fileArchive'
   | 'fileCode' | 'fileImage' | 'fileKey' | 'filePlus' | 'fileText'
   | 'folder' | 'folderPlus' | 'gear' | 'globe' | 'home'
   | 'info' | 'lock' | 'logo' | 'maximize' | 'minimize'
-  | 'monitor' | 'package' | 'pause' | 'play' | 'plus'
+  | 'monitor' | 'package' | 'pause' | 'pin' | 'play' | 'plus'
   | 'refresh' | 'repeat' | 'rocket' | 'rotateCw' | 'search'
   | 'send' | 'server' | 'shield' | 'split' | 'stop'
   | 'terminal' | 'tunnel' | 'transfer' | 'trash' | 'upload' | 'user'
@@ -582,6 +630,8 @@ export const iconMap: Record<IconName, React.ComponentType<IconProps>> = {
   chevronRight: IconChevronRight,
   chevronUp: IconChevronUp,
   clipboard: IconClipboard,
+  clipboardPaste: IconClipboardPaste,
+  scissors: IconScissors,
   close: IconClose,
   cornerUpLeft: IconCornerUpLeft,
   cloud: IconCloud,
@@ -599,6 +649,8 @@ export const iconMap: Record<IconName, React.ComponentType<IconProps>> = {
   docker: IconDocker,
   download: IconDownload,
   edit: IconEdit,
+  edit3: IconEdit3,
+  arrowsMove: IconArrowsMove,
   fileArchive: IconFileArchive,
   fileCode: IconFileCode,
   fileImage: IconFileImage,
@@ -618,6 +670,7 @@ export const iconMap: Record<IconName, React.ComponentType<IconProps>> = {
   monitor: IconMonitor,
   package: IconPackage,
   pause: IconPause,
+  pin: IconPin,
   play: IconPlay,
   plus: IconPlus,
   refresh: IconRefresh,

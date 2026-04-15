@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { IconMinimize, IconMaximize, IconClose, IconTerminal } from '../../lib/icons';
+import { IconMinimize, IconMaximize, IconClose, IconTerminal, IconSearch } from '../../lib/icons';
+import { useUiStore } from '../../stores/uiStore';
 
 const appWindow = getCurrentWindow();
 
@@ -15,6 +16,7 @@ function RestoreIcon({ size, className }: { size: number; className?: string }) 
 
 export default function TitleBar() {
   const [maximized, setMaximized] = useState(false);
+  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
 
   useEffect(() => {
     appWindow.isMaximized().then(setMaximized);
@@ -35,11 +37,24 @@ export default function TitleBar() {
         <span className="text-text2 text-sm font-medium">XK-Terminal</span>
       </div>
 
-      {/* Right: Window Controls */}
+      {/* Center spacer (draggable) */}
+      <div className="flex-1" />
+
+      {/* Right: Search + Window Controls (no-drag) */}
       <div
         className="flex items-center h-full"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
+        {/* Search button */}
+        <button
+          onClick={() => setCommandPaletteOpen(true)}
+          className="h-full px-3 flex items-center gap-1.5 text-text3 hover:text-text2 hover:bg-bg-surface transition-colors duration-ui"
+          title="搜索 (Ctrl+K)"
+        >
+          <IconSearch size={13} />
+          <span className="text-[11px] hidden sm:inline">搜索</span>
+        </button>
+
         <button
           onClick={() => appWindow.minimize()}
           className="h-full w-[46px] flex items-center justify-center hover:bg-bg-hover transition-colors duration-fast"

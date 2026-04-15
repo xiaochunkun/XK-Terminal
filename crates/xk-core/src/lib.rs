@@ -11,6 +11,9 @@ pub mod uniffi_api;
 pub mod manager;
 pub mod tunnel;
 
+#[cfg(test)]
+mod tests;
+
 pub use xk_protocol;
 pub use xk_ssh;
 pub use xk_telnet;

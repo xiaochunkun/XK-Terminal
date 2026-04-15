@@ -33,49 +33,73 @@ export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps) 
     }
   }, [x, y]);
 
-  // Close on Escape
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        onClose();
+      }
     };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
+
+    const handleContextMenu = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        onClose();
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    const handleViewportChange = () => {
+      onClose();
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('contextmenu', handleContextMenu, true);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('contextmenu', handleContextMenu, true);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
   }, [onClose]);
 
   return (
-    <>
-      {/* Backdrop */}
-      <div className="fixed inset-0 z-50" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
-
-      {/* Menu */}
-      <div
-        ref={menuRef}
-        className="fixed z-50 min-w-[180px] py-1 rounded-md border border-border bg-bg-surface"
-        style={{ left: x, top: y, boxShadow: 'var(--shadow-context)' }}
-      >
-        {items.map((item, i) => {
-          if (item.separator) {
-            return <div key={i} className="h-px bg-border my-1 mx-2" />;
-          }
-          const Icon = item.icon;
-          return (
-            <button
-              key={i}
-              onClick={() => { item.onClick(); onClose(); }}
-              disabled={item.disabled}
-              className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs transition-colors
-                ${item.disabled ? 'opacity-40 cursor-not-allowed' : ''}
-                ${item.danger
-                  ? 'text-danger hover:bg-danger/10'
-                  : 'text-text2 hover:text-text hover:bg-bg-hover'
-                }`}
-            >
-              {Icon && <Icon size={13} />}
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
-    </>
+    <div
+      ref={menuRef}
+      className="fixed z-50 min-w-[180px] py-1 rounded-md border border-border bg-bg-surface animate-ctx-menu-in"
+      style={{ left: x, top: y, boxShadow: 'var(--shadow-context)', transformOrigin: 'top left' }}
+      onContextMenu={(event) => event.preventDefault()}
+    >
+      {items.map((item, i) => {
+        if (item.separator) {
+          return <div key={i} className="h-px bg-border my-1 mx-2" />;
+        }
+        const Icon = item.icon;
+        return (
+          <button
+            key={i}
+            onClick={() => { item.onClick(); onClose(); }}
+            disabled={item.disabled}
+            className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs transition-colors
+              ${item.disabled ? 'opacity-40 cursor-not-allowed' : ''}
+              ${item.danger
+                ? 'text-danger hover:bg-danger/10'
+                : 'text-text2 hover:text-text hover:bg-bg-hover'
+              }`}
+          >
+            {Icon && <Icon size={13} />}
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }

@@ -31,3 +31,6 @@ chrono = { workspace = true }
 [target.'cfg(all(not(target_os = "android"), not(target_env = "ohos")))'.dependencies]
 xk-local = { path = "../xk-local" }
 xk-launcher = { path = "../xk-launcher" }
+
+[dev-dependencies]
+tempfile = "3"

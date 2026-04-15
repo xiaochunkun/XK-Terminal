@@ -10,11 +10,18 @@ import { useSessionStore } from '../stores/sessionStore';
 import { useUiStore, type PanelId } from '../stores/uiStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { api } from '../lib/tauri';
-import { openLocalTerminal } from '../lib/sessionActions';
+import { closeSession, openLocalTerminal } from '../lib/sessionActions';
 import { terminalActionRegistry, terminalRegistry } from './useTerminal';
 import { readClipboardText, writeClipboardText } from '../lib/clipboard';
 import { getShortcutDefinition, resolveShortcutBindings, SHORTCUT_DEFINITIONS, eventMatchesShortcut, type ShortcutActionId } from '../lib/shortcuts';
 import { useToastStore } from '../stores/toastStore';
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const editable = target.closest('input, textarea, select, [contenteditable="true"]');
+  return editable instanceof HTMLElement;
+}
 
 function togglePanelIfNeeded(panel: PanelId) {
   const state = useUiStore.getState();
@@ -117,7 +124,7 @@ async function executeShortcutAction(actionId: ShortcutActionId) {
     case 'close_tab': {
       const { activeSessionId, removeSession } = useSessionStore.getState();
       if (activeSessionId) {
-        api.sessionDisconnect(activeSessionId).catch(() => {});
+        void closeSession(activeSessionId);
         removeSession(activeSessionId);
       }
       return;
@@ -218,6 +225,7 @@ export function useShortcuts() {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.isComposing) return;
+      if (isEditableTarget(event.target)) return;
 
       for (const definition of SHORTCUT_DEFINITIONS) {
         const binding = resolvedBindings[definition.id];

@@ -49,6 +49,40 @@ struct SessionHandle {
     ssh_client_ref: Option<SshClientRef>,
 }
 
+#[cfg(test)]
+mod manager_disconnect_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_disconnect_removes_session_after_command_sent() {
+        let (event_tx, _event_rx) = mpsc::channel(8);
+        let storage_root = tempfile::tempdir().expect("failed to create temp dir");
+        let storage = Arc::new(StorageService::new(storage_root.path().to_path_buf()));
+        let secrets: Arc<dyn SecretStore> =
+            Arc::new(xk_storage::PlainTextSecretStore::new(&storage_root.path().to_path_buf()));
+        let mut manager = SessionManager::new(event_tx, storage, secrets);
+        let (cmd_tx, mut cmd_rx) = mpsc::channel(1);
+
+        manager.sessions.insert(
+            "session-1".into(),
+            SessionHandle {
+                cmd_tx,
+                protocol: Protocol::Ssh,
+                file_manager: None,
+                ssh_client_ref: None,
+            },
+        );
+
+        manager
+            .disconnect("session-1")
+            .await
+            .expect("disconnect should succeed");
+
+        assert!(matches!(cmd_rx.recv().await, Some(SessionCommand::Disconnect)));
+        assert!(!manager.has_session("session-1"));
+    }
+}
+
 /// 会话管理器
 pub struct SessionManager {
     sessions: HashMap<SessionId, SessionHandle>,
@@ -196,14 +230,24 @@ impl SessionManager {
 
     /// 断开会话
     pub async fn disconnect(&mut self, id: &str) -> Result<()> {
-        let handle = self
+        let cmd_tx = self
             .sessions
-            .remove(id)
-            .ok_or_else(|| XkError::SessionNotFound(id.to_string()))?;
+            .get(id)
+            .ok_or_else(|| XkError::SessionNotFound(id.to_string()))?
+            .cmd_tx
+            .clone();
 
-        info!(session_id = %id, "disconnecting session");
+        info!(
+            session_id = %id,
+            disconnect_kind = "user_requested",
+            source = "session_manager_disconnect",
+            user_initiated = true,
+            reason = "user requested session disconnect",
+            "disconnecting session"
+        );
 
-        let _ = handle.cmd_tx.send(SessionCommand::Disconnect).await;
+        let _ = cmd_tx.send(SessionCommand::Disconnect).await;
+        self.sessions.remove(id);
         Ok(())
     }
 

@@ -85,6 +85,8 @@ export default function FileEditor({ sessionId, filePath, fileName, onClose }: F
   const [error, setError] = useState<string | null>(null);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  // 用 ref 跟踪 saving 状态，避免 Ctrl+S 回调中的闭包过时问题
+  const savingRef = useRef(false);
 
   // 加载远程文件内容
   useEffect(() => {
@@ -111,20 +113,27 @@ export default function FileEditor({ sessionId, filePath, fileName, onClose }: F
     return () => { cancelled = true; };
   }, [sessionId, filePath]);
 
-  // 保存
+  // 保存：直接从 Monaco editor 实例读取最新内容，不依赖 React state，
+  // 避免 onChange → setContent → re-render 之间的异步延迟导致内容不同步。
   const handleSave = useCallback(async () => {
-    if (content === null || saving) return;
+    if (savingRef.current) return;
+    const editorContent = editorRef.current?.getValue();
+    if (editorContent === undefined || editorContent === null) return;
+
+    savingRef.current = true;
     setSaving(true);
     try {
-      await api.fileWrite(sessionId, filePath, content);
+      await api.fileWrite(sessionId, filePath, editorContent);
+      setContent(editorContent);
       setModified(false);
       showToast({ type: 'success', message: `已保存: ${fileName}` });
     } catch (err) {
       showToast({ type: 'error', message: `保存失败: ${err instanceof Error ? err.message : String(err)}` });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
-  }, [sessionId, filePath, fileName, content, saving, showToast]);
+  }, [sessionId, filePath, fileName, showToast]);
 
   // 关闭前检查
   const handleClose = useCallback(() => {
@@ -136,6 +145,10 @@ export default function FileEditor({ sessionId, filePath, fileName, onClose }: F
   }, [modified, onClose]);
 
   // Monaco 挂载后注册 Ctrl+S
+  // 使用 handleSaveRef 始终指向最新的 handleSave，避免闭包过时
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const handleEditorMount: OnMount = useCallback((editor: any) => {
     editorRef.current = editor;
@@ -143,9 +156,9 @@ export default function FileEditor({ sessionId, filePath, fileName, onClose }: F
       // Monaco KeyMod.CtrlCmd | Monaco KeyCode.KeyS
       // eslint-disable-next-line no-bitwise
       2048 | 49, // CtrlCmd = 2048, KeyS = 49
-      () => { handleSave(); },
+      () => { handleSaveRef.current(); },
     );
-  }, [handleSave]);
+  }, []); // 空依赖：onMount 只执行一次，通过 ref 获取最新 handleSave
 
   // ----- 渲染 -----
 

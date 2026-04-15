@@ -117,6 +117,13 @@ export interface ExecResult {
 
 // ── 监控类型 ──
 
+export interface TopProcess {
+  pid: number;
+  name: string;
+  value: number;
+  memory_mb: number;
+}
+
 export interface SystemMetrics {
   timestamp: string;
   cpu_percent: number;
@@ -125,8 +132,11 @@ export interface SystemMetrics {
   mem_total_mb: number;
   disk_percent: number;
   load_avg: string;
+  uptime: string;
   net_rx_bytes: number;
   net_tx_bytes: number;
+  top_cpu_processes: TopProcess[];
+  top_mem_processes: TopProcess[];
 }
 
 // ── 批量执行类型 ──

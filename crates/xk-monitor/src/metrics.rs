@@ -3,6 +3,14 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TopProcess {
+    pub pid: u32,
+    pub name: String,
+    pub value: f64,
+    pub memory_mb: f64,
+}
+
 /// 单次系统指标采集结果
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemMetrics {
@@ -20,10 +28,16 @@ pub struct SystemMetrics {
     pub disk_percent: f64,
     /// 系统负载 (1/5/15 分钟平均)
     pub load_avg: String,
+    /// 运行时间摘要
+    pub uptime: String,
     /// 网络接收字节数 (累计)
     pub net_rx_bytes: u64,
     /// 网络发送字节数 (累计)
     pub net_tx_bytes: u64,
+    /// CPU 占用 Top 进程
+    pub top_cpu_processes: Vec<TopProcess>,
+    /// 内存占用 Top 进程
+    pub top_mem_processes: Vec<TopProcess>,
 }
 
 /// 指标快照缓冲区，保留最近 N 个数据点

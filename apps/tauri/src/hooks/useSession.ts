@@ -8,6 +8,7 @@
 import { useEffect } from 'react';
 import { useSessionStore } from '../stores/sessionStore';
 import { onSessionData, onSessionState, onSessionClosed } from '../lib/tauri';
+import { cancelSessionReconnect, scheduleSessionReconnect } from '../lib/sessionActions';
 import { terminalActionRegistry, terminalRegistry } from './useTerminal';
 
 /**
@@ -33,14 +34,21 @@ export function useSessionEvents() {
       });
     });
 
-    // 会话关闭 → 移除标签页（本地终端直接移除，SSH 保留 disconnected 状态由用户手动关闭）
+    // 会话关闭 → 本地终端直接移除；SSH 保留标签并尝试自动重连
     const unlistenClosed = onSessionClosed((id) => {
       terminalRegistry.delete(id);
       terminalActionRegistry.delete(id);
       const session = useSessionStore.getState().sessions[id];
       if (session?.protocol === 'ssh') {
-        updateSession(id, { state: 'disconnected' });
+        if (session.reconnectOnClose !== false) {
+          scheduleSessionReconnect(id);
+          return;
+        }
+        if (session.state === 'connected' || session.state === 'connecting' || session.state === 'reconnecting') {
+          updateSession(id, { state: 'disconnected' });
+        }
       } else {
+        cancelSessionReconnect(id);
         removeSession(id);
       }
     });

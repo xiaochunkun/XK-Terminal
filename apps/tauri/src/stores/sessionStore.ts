@@ -2,14 +2,23 @@ import { create } from 'zustand';
 import { api } from '../lib/tauri';
 
 export type ViewMode = 'terminal' | 'sftp';
+export type SessionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'error';
+
+export const DEFAULT_RECONNECT_BACKOFF_MS = [1000, 2000, 5000] as const;
+export const DEFAULT_MAX_RECONNECT_ATTEMPTS = DEFAULT_RECONNECT_BACKOFF_MS.length;
 
 export interface SessionInfo {
   id: string;
   name: string;
   protocol: string;
-  state: 'connecting' | 'connected' | 'disconnected' | 'error';
+  state: SessionState;
   connectionId?: string;
   viewMode: ViewMode;
+  reconnectOnClose?: boolean;
+  reconnectAttempts?: number;
+  maxReconnectAttempts?: number;
+  reconnectBackoffMs?: readonly number[];
+  disconnectReason?: 'manual' | 'remote';
 }
 
 interface SessionStore {
@@ -17,6 +26,7 @@ interface SessionStore {
   activeSessionId: string | null;
   tabOrder: string[];
   broadcastMode: boolean;
+  pinnedSessionIds: string[];
 
   addSession: (id: string, info: SessionInfo) => void;
   removeSession: (id: string) => void;
@@ -26,6 +36,7 @@ interface SessionStore {
   setViewMode: (id: string, mode: ViewMode) => void;
   toggleViewMode: (id: string) => void;
   toggleBroadcast: () => void;
+  togglePinSession: (id: string) => void;
   closeOtherSessions: (keepId: string) => string[];
   closeRightSessions: (fromId: string) => string[];
 }
@@ -35,12 +46,33 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   activeSessionId: null,
   tabOrder: [],
   broadcastMode: false,
+  pinnedSessionIds: [],
 
   toggleBroadcast: () => set((s) => ({ broadcastMode: !s.broadcastMode })),
 
+  togglePinSession: (id) =>
+    set((s) => {
+      if (!s.sessions[id]) return s;
+      const exists = s.pinnedSessionIds.includes(id);
+      return {
+        pinnedSessionIds: exists
+          ? s.pinnedSessionIds.filter((item) => item !== id)
+          : [...s.pinnedSessionIds, id],
+      };
+    }),
+
   addSession: (id, info) =>
     set((s) => ({
-      sessions: { ...s.sessions, [id]: info },
+      sessions: {
+        ...s.sessions,
+        [id]: {
+          reconnectOnClose: info.protocol === 'ssh',
+          reconnectAttempts: 0,
+          maxReconnectAttempts: DEFAULT_MAX_RECONNECT_ATTEMPTS,
+          reconnectBackoffMs: DEFAULT_RECONNECT_BACKOFF_MS,
+          ...info,
+        },
+      },
       tabOrder: [...s.tabOrder, id],
       activeSessionId: id,
     })),
@@ -49,6 +81,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     set((s) => {
       const { [id]: _, ...rest } = s.sessions;
       const newOrder = s.tabOrder.filter((t) => t !== id);
+      const newPinned = s.pinnedSessionIds.filter((t) => t !== id);
       let newActive = s.activeSessionId;
       if (newActive === id) {
         const idx = s.tabOrder.indexOf(id);
@@ -59,6 +92,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         sessions: rest,
         tabOrder: newOrder,
         activeSessionId: newActive,
+        pinnedSessionIds: newPinned,
       };
     }),
 
@@ -117,6 +151,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         sessions,
         tabOrder: [keepId],
         activeSessionId: keepId,
+        pinnedSessionIds: s.pinnedSessionIds.filter((id) => id === keepId),
       };
     });
     return toClose;
@@ -134,8 +169,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       }
       const newActive =
         keepIds.includes(s.activeSessionId ?? '') ? s.activeSessionId : fromId;
-      return { sessions, tabOrder: keepIds, activeSessionId: newActive };
+      return {
+        sessions,
+        tabOrder: keepIds,
+        activeSessionId: newActive,
+        pinnedSessionIds: s.pinnedSessionIds.filter((id) => keepIds.includes(id)),
+      };
     });
     return toClose;
   },
 }));
+

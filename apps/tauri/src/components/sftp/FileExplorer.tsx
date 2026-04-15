@@ -14,9 +14,11 @@ import ChmodDialog from './ChmodDialog';
 import TransferPanel from './TransferPanel';
 import UploadConflictDialog, { type ConflictAction, type ConflictRequest } from './UploadConflictDialog';
 import { useTransferStore, createTransferId } from '../../stores/transferStore';
-import { IconLoader, IconUpload } from '../../lib/icons';
+import { IconUpload } from '../../lib/icons';
+
 import ConfirmDialog from '../shared/ConfirmDialog';
 import TextInputDialog from '../shared/TextInputDialog';
+import Skeleton from '../ui/Skeleton';
 
 interface FileExplorerProps {
   sessionId: string;
@@ -44,6 +46,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
     label: string;
     confirmLabel: string;
   } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{ path: string; currentName: string } | null>(null);
 
   // 用 ref 保持最新的 currentPath，避免闭包捕获旧值
   const currentPathRef = useRef(browser?.currentPath ?? '/');
@@ -406,13 +409,146 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
     }
   }, [sessionId, browser?.currentPath, refresh, showToast]);
 
+  const handleRename = useCallback((path: string, currentName: string) => {
+    setRenameTarget({ path, currentName });
+  }, []);
+
+  const executeRename = useCallback(async (path: string, currentName: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed || trimmed === currentName) return;
+
+    // 获取父目录
+    const parts = path.split('/');
+    parts.pop();
+    const parentDir = parts.join('/') || '/';
+    const newPath = parentDir === '/' ? `/${trimmed}` : `${parentDir}/${trimmed}`;
+
+    try {
+      await api.fileRename(sessionId, path, newPath);
+      showToast({ type: 'success', message: `已重命名: ${currentName} → ${trimmed}` });
+      await refresh(sessionId);
+    } catch (err) {
+      showToast({ type: 'error', message: `重命名失败: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  }, [sessionId, refresh, showToast]);
+
+  const handleCopy = useCallback((paths: string[]) => {
+    if (paths.length === 0) return;
+    const { setClipboard } = useSftpStore.getState();
+    setClipboard(sessionId, paths, 'copy');
+    showToast({ type: 'success', message: `已复制 ${paths.length} 个项目` });
+  }, [sessionId, showToast]);
+
+  const handleCut = useCallback((paths: string[]) => {
+    if (paths.length === 0) return;
+    const { setClipboard } = useSftpStore.getState();
+    setClipboard(sessionId, paths, 'cut');
+    showToast({ type: 'success', message: `已剪切 ${paths.length} 个项目` });
+  }, [sessionId, showToast]);
+
+  const handlePaste = useCallback(async () => {
+    const { clipboard, clearClipboard } = useSftpStore.getState();
+    if (!clipboard || clipboard.paths.length === 0) return;
+
+    const targetDir = currentPathRef.current;
+    const entries = useSftpStore.getState().browsers[sessionId]?.entries ?? [];
+    const existingNames = new Set(entries.map((e) => e.name));
+
+    let successCount = 0;
+    let errorCount = 0;
+    let lastError = '';
+
+    for (const srcPath of clipboard.paths) {
+      const fileName = srcPath.split('/').pop() ?? '';
+      const targetPath = targetDir === '/' ? `/${fileName}` : `${targetDir}/${fileName}`;
+
+      // 如果源和目标完全相同，跳过
+      if (srcPath === targetPath) continue;
+
+      try {
+        if (clipboard.mode === 'cut') {
+          // 剪切 = mv（跨目录 rename）
+          await api.fileRename(sessionId, srcPath, targetPath);
+        } else {
+          // 复制 = cp / cp -r
+          // 如果目标已存在，自动生成不冲突的名称
+          let finalName = fileName;
+          if (existingNames.has(fileName)) {
+            const nameWithoutExt = fileName.includes('.')
+              ? fileName.substring(0, fileName.lastIndexOf('.'))
+              : fileName;
+            const ext = fileName.includes('.')
+              ? fileName.substring(fileName.lastIndexOf('.'))
+              : '';
+            let counter = 2;
+            finalName = `${nameWithoutExt}_copy${ext}`;
+            while (existingNames.has(finalName)) {
+              finalName = `${nameWithoutExt}_copy${counter}${ext}`;
+              counter++;
+            }
+          }
+          const finalTarget = targetDir === '/' ? `/${finalName}` : `${targetDir}/${finalName}`;
+          // 判断是否为目录（从当前 entries 查找，或通过执行 ls 判断）
+          const srcEntry = useSftpStore.getState().browsers[clipboard.sessionId]?.entries
+            ?.find((e) => e.path === srcPath);
+          const isDir = srcEntry?.is_dir ?? false;
+          const cmd = isDir ? `cp -r '${srcPath}' '${finalTarget}'` : `cp '${srcPath}' '${finalTarget}'`;
+          const result = await api.sessionExec(sessionId, cmd);
+          if (result.exit_code !== 0) {
+            throw new Error(result.stderr || '复制失败');
+          }
+          existingNames.add(finalName);
+        }
+        successCount++;
+      } catch (err) {
+        errorCount++;
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    // 剪切成功后清空剪贴板（复制不清空，允许多次粘贴）
+    if (clipboard.mode === 'cut') {
+      clearClipboard();
+    }
+
+    if (successCount > 0) {
+      const verb = clipboard.mode === 'cut' ? '移动' : '复制';
+      showToast({ type: 'success', message: `已${verb} ${successCount} 个项目到当前目录` });
+    }
+    if (errorCount > 0) {
+      showToast({ type: 'error', message: `${errorCount} 个项目操作失败${lastError ? ': ' + lastError : ''}` });
+    }
+    await refresh(sessionId);
+  }, [sessionId, refresh, showToast]);
+
   // ----- 渲染 -----
 
   if (initializing || !browser) {
     return (
-      <div className="flex-1 flex items-center justify-center text-text3">
-        <IconLoader size={20} className="animate-spin mr-2" />
-        <span className="text-sm">正在初始化 {protocol === 'ftp' ? 'FTP' : 'SFTP'}...</span>
+      <div className="flex-1 flex flex-col">
+        {/* Toolbar skeleton */}
+        <div className="h-9 border-b border-border flex items-center px-2 gap-1">
+          {Array.from({ length: 9 }).map((_, i) => (
+            <Skeleton key={i} className="w-7 h-7 rounded-sm" />
+          ))}
+        </div>
+        {/* Breadcrumb skeleton */}
+        <div className="h-8 border-b border-border flex items-center px-2 gap-1">
+          <Skeleton className="w-4 h-4 rounded-sm" />
+          <Skeleton className="w-24 h-4 rounded-sm" />
+          <Skeleton className="w-16 h-4 rounded-sm" />
+        </div>
+        {/* File list skeleton */}
+        {Array.from({ length: 10 }).map((_, i) => (
+          <div key={i} className="h-8 border-b border-border/50 flex items-center px-3 gap-3">
+            <Skeleton className="w-4 h-4 rounded-sm" />
+            <Skeleton className="w-32 h-3 rounded-sm" />
+            <div className="flex-1" />
+            <Skeleton className="w-16 h-3 rounded-sm" />
+            <Skeleton className="w-24 h-3 rounded-sm" />
+            <Skeleton className="w-14 h-3 rounded-sm" />
+          </div>
+        ))}
       </div>
     );
   }
@@ -455,6 +591,10 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
         onCompress={(paths) => setCompressPaths(paths)}
         onDecompress={handleDecompress}
         onChmod={(entry) => setChmodTarget({ path: entry.path, mode: entry.permissions })}
+        onRename={handleRename}
+        onCopy={handleCopy}
+        onCut={handleCut}
+        onPaste={handlePaste}
       />
 
       {/* 拖拽上传视觉反馈覆盖层 */}
@@ -543,6 +683,24 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
           onCancel={() => setCreateEntryDialog(null)}
         />
       )}
+
+      {/* 重命名对话框 */}
+      {renameTarget && (
+        <TextInputDialog
+          title="重命名"
+          label="新名称"
+          placeholder="输入新名称..."
+          initialValue={renameTarget.currentName}
+          confirmLabel="重命名"
+          onConfirm={(value) => {
+            const target = renameTarget;
+            setRenameTarget(null);
+            void executeRename(target.path, target.currentName, value);
+          }}
+          onCancel={() => setRenameTarget(null)}
+        />
+      )}
+
     </div>
   );
 }

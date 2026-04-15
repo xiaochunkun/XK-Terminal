@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod tests {
     use tokio::sync::mpsc;
+    use std::time::Duration;
+
     use xk_protocol::{AuthMethod, ConnectionConfig, Protocol, SessionEvent};
 
     use crate::session::SshSession;
@@ -21,6 +23,8 @@ mod tests {
             tag_color: None,
             jump_host: None,
             tunnels: vec![],
+            forward_agent: false,
+            use_tls: false,
             created_at: 0,
             updated_at: 0,
         }
@@ -73,6 +77,61 @@ mod tests {
         let config = test_config("some_ref_id");
         let auth = crate::session::resolve_auth_from_config(&config);
         matches!(auth, AuthMethod::None);
+    }
+
+    #[test]
+    fn test_build_ssh_client_config_enables_keepalive() {
+        let config = crate::session::build_ssh_client_config();
+        assert_eq!(config.keepalive_interval, Some(Duration::from_secs(30)));
+        assert_eq!(config.keepalive_max, 3);
+    }
+
+    #[test]
+    fn test_close_event_gate_only_emits_closed_once() {
+        let gate = crate::host_key::CloseEventGate::default();
+
+        assert!(gate.take_closed_event_slot());
+        assert!(!gate.take_closed_event_slot());
+    }
+
+    #[test]
+    fn test_disconnect_kind_strings_are_stable() {
+        use crate::host_key::DisconnectKind;
+
+        assert_eq!(DisconnectKind::UserRequested.as_str(), "user_requested");
+        assert_eq!(DisconnectKind::RemoteDisconnected.as_str(), "remote_disconnected");
+        assert_eq!(DisconnectKind::ChannelWriteFailed.as_str(), "channel_write_failed");
+        assert_eq!(DisconnectKind::CommandChannelClosed.as_str(), "command_channel_closed");
+        assert_eq!(DisconnectKind::ConnectFailed.as_str(), "connect_failed");
+        assert_eq!(DisconnectKind::ConnectTimedOut.as_str(), "connect_timed_out");
+        assert_eq!(DisconnectKind::AuthFailed.as_str(), "auth_failed");
+        assert_eq!(DisconnectKind::AuthPasswordRejected.as_str(), "auth_password_rejected");
+        assert_eq!(DisconnectKind::AuthPasswordError.as_str(), "auth_password_error");
+        assert_eq!(DisconnectKind::AuthKeyRejected.as_str(), "auth_key_rejected");
+        assert_eq!(DisconnectKind::AuthKeyError.as_str(), "auth_key_error");
+        assert_eq!(DisconnectKind::AuthKeyFileMissing.as_str(), "auth_key_file_missing");
+        assert_eq!(DisconnectKind::AuthKeyLoadFailed.as_str(), "auth_key_load_failed");
+        assert_eq!(DisconnectKind::AuthKeyDecryptFailed.as_str(), "auth_key_decrypt_failed");
+        assert_eq!(DisconnectKind::HostKeyUnknown.as_str(), "host_key_unknown");
+        assert_eq!(DisconnectKind::HostKeyMismatch.as_str(), "host_key_mismatch");
+        assert_eq!(DisconnectKind::HostKeyRejected.as_str(), "host_key_rejected");
+        assert_eq!(DisconnectKind::HostKeyConfirmTimedOut.as_str(), "host_key_confirm_timed_out");
+        assert_eq!(DisconnectKind::HostKeyConfirmChannelDropped.as_str(), "host_key_confirm_channel_dropped");
+        assert_eq!(DisconnectKind::JumpHostConnectFailed.as_str(), "jump_host_connect_failed");
+        assert_eq!(DisconnectKind::JumpHostAuthFailed.as_str(), "jump_host_auth_failed");
+        assert_eq!(DisconnectKind::JumpHostChannelOpenFailed.as_str(), "jump_host_channel_open_failed");
+        assert_eq!(DisconnectKind::ChannelOpenFailed.as_str(), "channel_open_failed");
+        assert_eq!(DisconnectKind::PtyRequestFailed.as_str(), "pty_request_failed");
+        assert_eq!(DisconnectKind::ShellRequestFailed.as_str(), "shell_request_failed");
+    }
+
+    #[test]
+    fn test_normalize_disconnect_reason_trims_and_flattens_whitespace() {
+        let reason = crate::host_key::normalize_disconnect_reason(
+            "  channel write failed\nconnection reset by peer\t ",
+        );
+
+        assert_eq!(reason, "channel write failed | connection reset by peer");
     }
 
     /// 集成测试：SSH 密码认证连接（需要可访问的 SSH 服务器）

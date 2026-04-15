@@ -13,6 +13,7 @@ import { useTunnelStore } from './stores/tunnelStore';
 import { useSettingsStore } from './stores/settingsStore';
 import ToastContainer from './components/shared/Toast';
 import CommandPalette from './components/shared/CommandPalette';
+import StatusBar from './components/layout/StatusBar';
 import HostKeyDialog from './components/shared/HostKeyDialog';
 import AiToolPermissionDialog from './components/shared/AiToolPermissionDialog';
 import ConnectionForm from './components/connection/ConnectionForm';
@@ -32,7 +33,6 @@ const BASE_TEXT_TOKENS: Record<string, number> = {
 };
 
 function App() {
-  const sidebarVisible = useUiStore((s) => s.sidebarVisible);
   const showConnectionForm = useUiStore((s) => s.showConnectionForm);
   const setShowConnectionForm = useUiStore((s) => s.setShowConnectionForm);
   const fontSize = useSettingsStore((s) => s.settings.font_size);
@@ -75,7 +75,7 @@ function App() {
       <div className="flex flex-1 min-h-0">
         <ActivityBar />
 
-        {sidebarVisible && <Sidebar />}
+        <Sidebar />
 
         {/* Right: TabBar + Content */}
         <div className="flex flex-col flex-1 min-w-0">
@@ -83,6 +83,9 @@ function App() {
           <ContentArea />
         </div>
       </div>
+      {/* Status Bar */}
+      <StatusBar />
+
       {/* Toast 通知 */}
       <ToastContainer />
 

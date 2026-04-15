@@ -8,13 +8,15 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
 
 use async_trait::async_trait;
 use russh::client;
 use russh::keys::ssh_key::PublicKey;
 use russh::client::DisconnectReason;
 use russh::ChannelId;
-use std::sync::atomic::{AtomicU32, Ordering};
+
 
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tracing::{debug, info, warn};
@@ -41,8 +43,187 @@ pub fn new_remote_forward_map() -> RemoteForwardMap {
     Arc::new(Mutex::new(HashMap::new()))
 }
 
+/// 结构化 SSH 断线分类，便于日志检索与归因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisconnectKind {
+    UserRequested,
+    RemoteDisconnected,
+    ChannelWriteFailed,
+    CommandChannelClosed,
+    ConnectFailed,
+    ConnectTimedOut,
+    AuthFailed,
+    AuthPasswordRejected,
+    AuthPasswordError,
+    AuthKeyRejected,
+    AuthKeyError,
+    AuthKeyFileMissing,
+    AuthKeyLoadFailed,
+    AuthKeyDecryptFailed,
+    HostKeyLookupFailed,
+    HostKeyUnknown,
+    HostKeyMismatch,
+    HostKeyRejected,
+    HostKeyAccepted,
+    HostKeySaveFailed,
+    HostKeyAutoAccepted,
+    HostKeyConfirmTimedOut,
+    HostKeyConfirmChannelDropped,
+    JumpHostConnectFailed,
+    JumpHostAuthFailed,
+    JumpHostChannelOpenFailed,
+    ChannelOpenFailed,
+    PtyRequestFailed,
+    ShellRequestFailed,
+}
+
+
+impl DisconnectKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UserRequested => "user_requested",
+            Self::RemoteDisconnected => "remote_disconnected",
+            Self::ChannelWriteFailed => "channel_write_failed",
+            Self::CommandChannelClosed => "command_channel_closed",
+            Self::ConnectFailed => "connect_failed",
+            Self::ConnectTimedOut => "connect_timed_out",
+            Self::AuthFailed => "auth_failed",
+            Self::AuthPasswordRejected => "auth_password_rejected",
+            Self::AuthPasswordError => "auth_password_error",
+            Self::AuthKeyRejected => "auth_key_rejected",
+            Self::AuthKeyError => "auth_key_error",
+            Self::AuthKeyFileMissing => "auth_key_file_missing",
+            Self::AuthKeyLoadFailed => "auth_key_load_failed",
+            Self::AuthKeyDecryptFailed => "auth_key_decrypt_failed",
+            Self::HostKeyLookupFailed => "host_key_lookup_failed",
+            Self::HostKeyUnknown => "host_key_unknown",
+            Self::HostKeyMismatch => "host_key_mismatch",
+            Self::HostKeyRejected => "host_key_rejected",
+            Self::HostKeyAccepted => "host_key_accepted",
+            Self::HostKeySaveFailed => "host_key_save_failed",
+            Self::HostKeyAutoAccepted => "host_key_auto_accepted",
+            Self::HostKeyConfirmTimedOut => "host_key_confirm_timed_out",
+            Self::HostKeyConfirmChannelDropped => "host_key_confirm_channel_dropped",
+            Self::JumpHostConnectFailed => "jump_host_connect_failed",
+            Self::JumpHostAuthFailed => "jump_host_auth_failed",
+            Self::JumpHostChannelOpenFailed => "jump_host_channel_open_failed",
+            Self::ChannelOpenFailed => "channel_open_failed",
+            Self::PtyRequestFailed => "pty_request_failed",
+            Self::ShellRequestFailed => "shell_request_failed",
+        }
+
+    }
+}
+
+fn log_host_key_event(
+    session_id: &str,
+    host: &str,
+    port: u16,
+    kind: DisconnectKind,
+    source: &'static str,
+    reason: &str,
+) {
+    let level_is_warn = matches!(
+        kind,
+        DisconnectKind::HostKeyLookupFailed
+            | DisconnectKind::HostKeyUnknown
+            | DisconnectKind::HostKeyMismatch
+            | DisconnectKind::HostKeyRejected
+            | DisconnectKind::HostKeySaveFailed
+            | DisconnectKind::HostKeyConfirmTimedOut
+            | DisconnectKind::HostKeyConfirmChannelDropped
+    );
+
+    if level_is_warn {
+        warn!(
+            session_id = %session_id,
+            host = %host,
+            port,
+            disconnect_kind = kind.as_str(),
+            source,
+            user_initiated = false,
+            reason = %normalize_disconnect_reason(reason),
+            "SSH host key event"
+        );
+    } else {
+        info!(
+            session_id = %session_id,
+            host = %host,
+            port,
+            disconnect_kind = kind.as_str(),
+            source,
+            user_initiated = false,
+            reason = %normalize_disconnect_reason(reason),
+            "SSH host key event"
+        );
+    }
+}
+
+
+
+pub fn normalize_disconnect_reason(reason: &str) -> String {
+    let normalized = reason
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ");
+
+    if normalized.is_empty() {
+        "unknown".to_string()
+    } else {
+        normalized
+    }
+}
+
+pub fn log_host_key_failure(
+    session_id: &str,
+    host: &str,
+    port: u16,
+    kind: DisconnectKind,
+    source: &'static str,
+    reason: &str,
+) {
+    warn!(
+        session_id = %session_id,
+        host = %host,
+        port,
+        disconnect_kind = kind.as_str(),
+        source,
+        user_initiated = false,
+        reason = %normalize_disconnect_reason(reason),
+        "SSH host key verification failed"
+    );
+}
+
+
+
+/// 关闭事件门控：避免同一 SSH 会话重复发送 Closed，
+/// 同时区分用户主动断开与远端异常断开。
+#[derive(Debug, Default)]
+pub struct CloseEventGate {
+    closed_emitted: AtomicBool,
+    user_disconnect_requested: AtomicBool,
+}
+
+
+impl CloseEventGate {
+    pub fn take_closed_event_slot(&self) -> bool {
+        !self.closed_emitted.swap(true, Ordering::AcqRel)
+    }
+
+    pub fn mark_user_disconnect_requested(&self) {
+        self.user_disconnect_requested.store(true, Ordering::Release);
+    }
+
+    pub fn is_user_disconnect_requested(&self) -> bool {
+        self.user_disconnect_requested.load(Ordering::Acquire)
+    }
+}
+
 /// russh client handler — 处理主机密钥验证和通道数据回调
 pub struct SshClientHandler {
+
     pub session_id: SessionId,
     pub event_tx: mpsc::Sender<SessionEvent>,
     /// 目标主机（用于 known_hosts 查询）
@@ -57,7 +238,10 @@ pub struct SshClientHandler {
     pub remote_forwards: RemoteForwardMap,
     /// PTY/Shell channel ID（用于过滤非终端数据，如 SFTP）
     pub pty_channel_id: Arc<AtomicU32>,
+    /// 关闭事件门控（避免重复 Closed / 区分主动断开）
+    pub close_event_gate: Arc<CloseEventGate>,
 }
+
 
 #[async_trait]
 impl client::Handler for SshClientHandler {
@@ -91,27 +275,89 @@ impl client::Handler for SshClientHandler {
         };
 
         // 查询 known_hosts
-        let lookup = lookup_host_key(&kh_path, &self.host, self.port, &fingerprint)
-            .unwrap_or(HostKeyLookup::Unknown);
+        let lookup = match lookup_host_key(&kh_path, &self.host, self.port, &fingerprint) {
+            Ok(lookup) => lookup,
+            Err(error) => {
+                log_host_key_event(
+                    &self.session_id,
+                    &self.host,
+                    self.port,
+                    DisconnectKind::HostKeyLookupFailed,
+                    "ssh_host_key_lookup_failed",
+                    &format!("known_hosts lookup failed: {error}"),
+                );
+                HostKeyLookup::Unknown
+            }
+        };
 
         match lookup {
             HostKeyLookup::Matched => {
+                log_host_key_event(
+                    &self.session_id,
+                    &self.host,
+                    self.port,
+                    DisconnectKind::HostKeyAccepted,
+                    "ssh_host_key_lookup_matched",
+                    &format!("host key matched known_hosts: {key_type} {fingerprint}"),
+                );
                 debug!(session_id = %self.session_id, "host key matched known_hosts");
                 Ok(true)
             }
             HostKeyLookup::Unknown => {
+                log_host_key_event(
+                    &self.session_id,
+                    &self.host,
+                    self.port,
+                    DisconnectKind::HostKeyUnknown,
+                    "ssh_host_key_lookup_unknown",
+                    &format!("unknown host key: {key_type} {fingerprint}"),
+                );
                 info!(session_id = %self.session_id, "unknown host key, requesting user confirmation");
                 let accepted = self.request_user_confirmation(
                     &key_type, &fingerprint, true, None,
                 ).await;
                 if accepted {
-                    // 用户确认后记录到 known_hosts
-                    let _ = add_host_key(&kh_path, &self.host, self.port, &key_type, &fingerprint);
-                    info!(session_id = %self.session_id, "host key accepted and saved");
+                    if let Err(error) = add_host_key(&kh_path, &self.host, self.port, &key_type, &fingerprint) {
+                        log_host_key_event(
+                            &self.session_id,
+                            &self.host,
+                            self.port,
+                            DisconnectKind::HostKeySaveFailed,
+                            "ssh_host_key_save_unknown_failed",
+                            &format!("accepted unknown host key but failed to save: {error}"),
+                        );
+                    } else {
+                        log_host_key_event(
+                            &self.session_id,
+                            &self.host,
+                            self.port,
+                            DisconnectKind::HostKeyAccepted,
+                            "ssh_host_key_save_unknown_success",
+                            &format!("accepted unknown host key and saved: {key_type} {fingerprint}"),
+                        );
+                        info!(session_id = %self.session_id, "host key accepted and saved");
+                    }
+                } else {
+                    log_host_key_event(
+                        &self.session_id,
+                        &self.host,
+                        self.port,
+                        DisconnectKind::HostKeyRejected,
+                        "ssh_host_key_user_rejected_unknown",
+                        &format!("user rejected unknown host key: {key_type} {fingerprint}"),
+                    );
                 }
                 Ok(accepted)
             }
             HostKeyLookup::Mismatch { expected_fingerprint, expected_key_type: _ } => {
+                log_host_key_event(
+                    &self.session_id,
+                    &self.host,
+                    self.port,
+                    DisconnectKind::HostKeyMismatch,
+                    "ssh_host_key_lookup_mismatch",
+                    &format!("expected {expected_fingerprint}, actual {fingerprint}"),
+                );
                 warn!(
                     session_id = %self.session_id,
                     host = %self.host,
@@ -120,16 +366,44 @@ impl client::Handler for SshClientHandler {
                     "HOST KEY MISMATCH — possible MITM attack"
                 );
                 let accepted = self.request_user_confirmation(
-                    &key_type, &fingerprint, false, Some(expected_fingerprint),
+                    &key_type, &fingerprint, false, Some(expected_fingerprint.clone()),
                 ).await;
                 if accepted {
-                    // 用户确认后更新 known_hosts
-                    let _ = add_host_key(&kh_path, &self.host, self.port, &key_type, &fingerprint);
-                    warn!(session_id = %self.session_id, "mismatched host key accepted by user and updated");
+                    if let Err(error) = add_host_key(&kh_path, &self.host, self.port, &key_type, &fingerprint) {
+                        log_host_key_event(
+                            &self.session_id,
+                            &self.host,
+                            self.port,
+                            DisconnectKind::HostKeySaveFailed,
+                            "ssh_host_key_save_mismatch_failed",
+                            &format!("accepted mismatched host key but failed to update: {error}"),
+                        );
+                    } else {
+                        log_host_key_event(
+                            &self.session_id,
+                            &self.host,
+                            self.port,
+                            DisconnectKind::HostKeyAccepted,
+                            "ssh_host_key_save_mismatch_success",
+                            &format!("accepted mismatched host key and updated known_hosts: expected {expected_fingerprint}, actual {fingerprint}"),
+                        );
+                        warn!(session_id = %self.session_id, "mismatched host key accepted by user and updated");
+                    }
+                } else {
+                    log_host_key_event(
+                        &self.session_id,
+                        &self.host,
+                        self.port,
+                        DisconnectKind::HostKeyRejected,
+                        "ssh_host_key_user_rejected_mismatch",
+                        &format!("user rejected mismatched host key: expected {expected_fingerprint}, actual {fingerprint}"),
+                    );
                 }
                 Ok(accepted)
             }
+
         }
+
     }
 
     /// 通道收到数据（仅转发 PTY channel 的数据，忽略 SFTP / exec 等其他 channel）
@@ -218,12 +492,23 @@ impl client::Handler for SshClientHandler {
         &mut self,
         reason: DisconnectReason<Self::Error>,
     ) -> Result<(), Self::Error> {
-        let description = format!("{reason:?}");
+        let description = normalize_disconnect_reason(&format!("{reason:?}"));
         warn!(
             session_id = %self.session_id,
+            host = %self.host,
+            port = self.port,
+            disconnect_kind = DisconnectKind::RemoteDisconnected.as_str(),
+            source = "ssh_handler_disconnected",
+            user_initiated = self.close_event_gate.is_user_disconnect_requested(),
             reason = %description,
-            "server disconnected"
+            "SSH disconnected"
         );
+
+        if self.close_event_gate.is_user_disconnect_requested() {
+            debug!(session_id = %self.session_id, "ignore remote disconnected callback after user disconnect request");
+            return Ok(());
+        }
+
         let _ = self
             .event_tx
             .send(SessionEvent::StateChanged(
@@ -233,13 +518,17 @@ impl client::Handler for SshClientHandler {
                 },
             ))
             .await;
-        let _ = self
-            .event_tx
-            .send(SessionEvent::Closed(self.session_id.clone()))
-            .await;
+
+        if self.close_event_gate.take_closed_event_slot() {
+            let _ = self
+                .event_tx
+                .send(SessionEvent::Closed(self.session_id.clone()))
+                .await;
+        }
         Ok(())
     }
 }
+
 
 /// RemoteForward: 接收 forwarded-tcpip channel → 连接本地目标 → 双向 pipe
 async fn handle_remote_forward(
@@ -290,6 +579,14 @@ impl SshClientHandler {
         let pending = match &self.host_key_pending {
             Some(p) => p.clone(),
             None => {
+                log_host_key_event(
+                    &self.session_id,
+                    &self.host,
+                    self.port,
+                    DisconnectKind::HostKeyAutoAccepted,
+                    "ssh_host_key_auto_accept_without_pending_map",
+                    &format!("auto accepted host key without pending map: {key_type} {fingerprint}"),
+                );
                 debug!(session_id = %self.session_id, "no pending map, auto-accepting host key");
                 return true;
             }
@@ -306,10 +603,26 @@ impl SshClientHandler {
         match tokio::time::timeout(std::time::Duration::from_secs(60), rx).await {
             Ok(Ok(accepted)) => accepted,
             Ok(Err(_)) => {
+                log_host_key_event(
+                    &self.session_id,
+                    &self.host,
+                    self.port,
+                    DisconnectKind::HostKeyConfirmChannelDropped,
+                    "ssh_host_key_confirm_channel_dropped",
+                    &format!("host key confirm channel dropped: {key_type} {fingerprint}"),
+                );
                 warn!(session_id = %self.session_id, "host key confirm channel dropped");
                 false
             }
             Err(_) => {
+                log_host_key_event(
+                    &self.session_id,
+                    &self.host,
+                    self.port,
+                    DisconnectKind::HostKeyConfirmTimedOut,
+                    "ssh_host_key_confirm_timed_out",
+                    &format!("host key confirm timed out after 60s: {key_type} {fingerprint}"),
+                );
                 warn!(session_id = %self.session_id, "host key confirm timed out (60s)");
                 // 超时清理
                 let mut map = pending.lock().await;
@@ -317,5 +630,6 @@ impl SshClientHandler {
                 false
             }
         }
+
     }
 }

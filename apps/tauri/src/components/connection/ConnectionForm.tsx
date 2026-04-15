@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { api, type ConnectionConfig, type Tunnel } from '../../lib/tauri';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useToastStore } from '../../stores/toastStore';
@@ -25,6 +25,7 @@ import {
 export interface ConnectionFormProps {
   mode: 'create' | 'edit';
   initial?: ConnectionConfig | null;
+  initialGroupId?: string | null;
   onSave: (conn: ConnectionConfig) => void;
   onCancel: () => void;
 }
@@ -60,6 +61,7 @@ const TAG_COLORS = [
 export default function ConnectionForm({
   mode,
   initial,
+  initialGroupId = null,
   onSave,
   onCancel,
 }: ConnectionFormProps) {
@@ -82,7 +84,7 @@ export default function ConnectionForm({
   const [password, setPassword] = useState('');
   const [keyPath, setKeyPath] = useState('');
   const [passphrase, setPassphrase] = useState('');
-  const [groupId, setGroupId] = useState<string>(initial?.group_id ?? '');
+  const [groupId, setGroupId] = useState<string>(initial?.group_id ?? initialGroupId ?? '');
   const [tagColor, setTagColor] = useState<number>(initial?.tag_color ?? 0);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<'success' | 'error' | null>(null);
@@ -101,6 +103,7 @@ export default function ConnectionForm({
 
   const [forwardAgent, setForwardAgent] = useState(initial?.forward_agent ?? false);
   const [useTls, setUseTls] = useState(initial?.use_tls ?? false);
+  const backdropPressedRef = useRef(false);
 
   const connId = initial?.id ?? crypto.randomUUID();
   const isLocal = protocol === 'local';
@@ -256,9 +259,15 @@ export default function ConnectionForm({
 
   return (
     <div
+      data-testid="connection-form-backdrop"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
+      onMouseDown={(e) => {
+        backdropPressedRef.current = e.target === e.currentTarget;
+      }}
+      onMouseUp={(e) => {
+        const shouldClose = backdropPressedRef.current && e.target === e.currentTarget;
+        backdropPressedRef.current = false;
+        if (shouldClose) onCancel();
       }}
     >
       <div
