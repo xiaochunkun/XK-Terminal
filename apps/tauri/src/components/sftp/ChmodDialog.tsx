@@ -24,6 +24,14 @@ export default function ChmodDialog({
   const showToast = useToastStore((s) => s.show);
   const [running, setRunning] = useState(false);
 
+  // 后端 permissions 带文件类型位（目录 "40755"、普通文件 "100644"），
+  // 只取低 9 位权限并归一化为 3 位八进制
+  const normalizeMode = (mode: string | null): string => {
+    const parsed = parseInt(mode ?? '', 8);
+    if (isNaN(parsed)) return '644';
+    return (parsed & 0o777).toString(8).padStart(3, '0');
+  };
+
   // Parse octal mode string (e.g. "755") into 3x3 boolean matrix
   const parseMode = (mode: string | null): boolean[][] => {
     const octal = parseInt(mode ?? '644', 8);
@@ -33,8 +41,9 @@ export default function ChmodDialog({
     });
   };
 
-  const [matrix, setMatrix] = useState<boolean[][]>(() => parseMode(currentMode));
-  const [octalInput, setOctalInput] = useState(currentMode ?? '644');
+  const initialMode = normalizeMode(currentMode);
+  const [matrix, setMatrix] = useState<boolean[][]>(() => parseMode(initialMode));
+  const [octalInput, setOctalInput] = useState(initialMode);
 
   const matrixToOctal = (m: boolean[][]): string => {
     return m

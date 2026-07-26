@@ -290,11 +290,11 @@ export default function FileList({
         icon: IconFileArchive,
         onClick: () => onCompress?.(selected.length > 0 ? selected : [entry.path]),
       },
-      ...(!entry.is_dir ? [{
-            label: '修改权限...',
-            icon: IconFileText,
-            onClick: () => onChmod?.(entry),
-          }] : []),
+      {
+        label: '修改权限...',
+        icon: IconFileText,
+        onClick: () => onChmod?.(entry),
+      },
       ...((entry.name.match(/\.(tar\.gz|tgz|tar\.bz2|tar\.xz|tar|zip|gz|bz2|xz|7z|rar)$/i) && !entry.is_dir)
         ? [{
             label: '解压到当前目录',
