@@ -14,6 +14,9 @@ use tracing::debug;
 
 use xk_protocol::{FileEntry, FileManager, Result, TransferControl, XkError};
 
+/// 在线编辑（read_file）的文件大小上限（10 MB）
+const READ_FILE_LIMIT: u64 = 10 * 1024 * 1024;
+
 /// 基于 suppaftp 的 FTP 文件管理器
 pub struct FtpFileManager {
     ftp: Arc<Mutex<AsyncFtpStream>>,
@@ -267,6 +270,24 @@ impl FileManager for FtpFileManager {
     }
 
     async fn read_file(&self, path: &str) -> Result<String> {
+        // 内容要整个读进 String，先按大小拦截，避免打开大日志时吃满内存。
+        // 单独作用域取大小：read_remote_bytes 会再次加锁，锁不可重入。
+        // SIZE 命令失败时按 0 处理，不阻断正常编辑。
+        let size = {
+            let mut ftp = self.ftp.lock().await;
+            ftp.size(path).await.map(|s| s as u64).unwrap_or(0)
+        };
+        if size > READ_FILE_LIMIT {
+            return Err(XkError::FtpError {
+                reason: format!(
+                    "文件过大：{:.1} MB（{} 字节），超过在线编辑上限 {} MB。请改用命令行查看，或先下载到本地再处理",
+                    size as f64 / (1024.0 * 1024.0),
+                    size,
+                    READ_FILE_LIMIT / (1024 * 1024)
+                ),
+            });
+        }
+
         let data = self.read_remote_bytes(path).await?;
         Ok(String::from_utf8_lossy(&data).to_string())
     }

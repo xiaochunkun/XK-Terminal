@@ -15,6 +15,14 @@ use xk_protocol::{FileEntry, FileManager, Result, TransferControl, XkError};
 
 use crate::session::SshClientRef;
 
+/// 分块传输的块大小（256 KB）
+///
+/// SFTP 每次 read/write 都是一次协议往返，块过小会显著拖慢大文件传输。
+const CHUNK_SIZE: usize = 256 * 1024;
+
+/// 在线编辑（read_file）的文件大小上限（10 MB）
+const READ_FILE_LIMIT: u64 = 10 * 1024 * 1024;
+
 /// 基于 russh-sftp 的文件管理器
 pub struct SftpFileManager {
     sftp: Arc<Mutex<SftpSession>>,
@@ -183,24 +191,75 @@ impl FileManager for SftpFileManager {
 
     async fn download(&self, remote: &str, local: &Path) -> Result<()> {
         let sftp = self.sftp.lock().await;
-        let data = sftp
-            .read(remote)
-            .await
-            .map_err(|e| XkError::SftpError {
-                reason: format!("read remote {remote}: {e}"),
-            })?;
+        let mut remote_file = sftp.open(remote).await.map_err(|e| XkError::SftpError {
+            reason: format!("open remote {remote}: {e}"),
+        })?;
+
+        // 释放 sftp 锁（File 内部持有独立 channel，不需要锁）
         drop(sftp);
-        tokio::fs::write(local, &data)
+
+        let mut local_file = tokio::fs::File::create(local)
             .await
-            .map_err(|e| XkError::Io(format!("write local {}: {e}", local.display())))?;
+            .map_err(|e| XkError::Io(format!("create local {}: {e}", local.display())))?;
+
+        // 分块边读边写，避免把整个文件读进内存
+        let mut buf = vec![0u8; CHUNK_SIZE];
+        loop {
+            let n = remote_file
+                .read(&mut buf)
+                .await
+                .map_err(|e| XkError::SftpError {
+                    reason: format!("read remote {remote}: {e}"),
+                })?;
+            if n == 0 {
+                break;
+            }
+            local_file.write_all(&buf[..n]).await.map_err(|e| {
+                XkError::Io(format!("write local {}: {e}", local.display()))
+            })?;
+        }
+
+        local_file
+            .flush()
+            .await
+            .map_err(|e| XkError::Io(format!("flush local {}: {e}", local.display())))?;
         Ok(())
     }
 
     async fn upload(&self, local: &Path, remote: &str) -> Result<()> {
-        let data = tokio::fs::read(local)
+        let mut local_file = tokio::fs::File::open(local)
             .await
-            .map_err(|e| XkError::Io(format!("read local {}: {e}", local.display())))?;
-        self.upload_bytes(&data, remote).await
+            .map_err(|e| XkError::Io(format!("open local {}: {e}", local.display())))?;
+
+        let sftp = self.sftp.lock().await;
+        let mut remote_file = sftp.create(remote).await.map_err(|e| XkError::SftpError {
+            reason: format!("create remote {remote}: {e}"),
+        })?;
+
+        // 分块边读边写，避免把整个文件读进内存
+        let mut buf = vec![0u8; CHUNK_SIZE];
+        loop {
+            let n = local_file.read(&mut buf).await.map_err(|e| {
+                XkError::Io(format!("read local {}: {e}", local.display()))
+            })?;
+            if n == 0 {
+                break;
+            }
+            remote_file
+                .write_all(&buf[..n])
+                .await
+                .map_err(|e| XkError::SftpError {
+                    reason: format!("write remote {remote}: {e}"),
+                })?;
+        }
+
+        remote_file
+            .flush()
+            .await
+            .map_err(|e| XkError::SftpError {
+                reason: format!("flush remote {remote}: {e}"),
+            })?;
+        Ok(())
     }
 
     async fn upload_bytes(&self, data: &[u8], remote: &str) -> Result<()> {
@@ -230,7 +289,6 @@ impl FileManager for SftpFileManager {
         control: Arc<TransferControl>,
         progress: mpsc::Sender<(u64, u64)>,
     ) -> Result<()> {
-        const CHUNK_SIZE: usize = 256 * 1024; // 256 KB
         let total = data.len() as u64;
 
         let sftp = self.sftp.lock().await;
@@ -272,8 +330,6 @@ impl FileManager for SftpFileManager {
         control: Arc<TransferControl>,
         progress: mpsc::Sender<(u64, u64)>,
     ) -> Result<()> {
-        const CHUNK_SIZE: usize = 256 * 1024; // 256 KB
-
         let sftp = self.sftp.lock().await;
 
         // 获取文件大小
@@ -328,6 +384,26 @@ impl FileManager for SftpFileManager {
 
     async fn read_file(&self, path: &str) -> Result<String> {
         let sftp = self.sftp.lock().await;
+
+        // 内容要整个读进 String，先按大小拦截，避免打开大日志时吃满内存。
+        // 取不到大小时（服务端不支持 stat）按 0 处理，不阻断正常编辑。
+        let size = sftp
+            .metadata(path)
+            .await
+            .ok()
+            .and_then(|m| m.size)
+            .unwrap_or(0);
+        if size > READ_FILE_LIMIT {
+            return Err(XkError::SftpError {
+                reason: format!(
+                    "文件过大：{:.1} MB（{} 字节），超过在线编辑上限 {} MB。请改用命令行查看，或先下载到本地再处理",
+                    size as f64 / (1024.0 * 1024.0),
+                    size,
+                    READ_FILE_LIMIT / (1024 * 1024)
+                ),
+            });
+        }
+
         let data = sftp.read(path).await.map_err(|e| XkError::SftpError {
             reason: format!("read {path}: {e}"),
         })?;

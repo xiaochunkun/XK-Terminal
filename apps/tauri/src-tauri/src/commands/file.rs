@@ -218,40 +218,66 @@ pub async fn file_chmod(
 #[tauri::command]
 pub async fn file_download_dir(
     state: State<'_, Arc<Mutex<SessionManager>>>,
+    control_map: State<'_, TransferControlMap>,
     id: SessionId,
     remote_dir: String,
     local_dir: String,
     transfer_id: Option<String>,
 ) -> Result<(), String> {
     let local = PathBuf::from(&local_dir);
+    // 注册传输控制句柄，支持暂停/取消
+    let control = Arc::new(TransferControl::new());
+    if let Some(tid) = &transfer_id {
+        let mut map = control_map.lock().map_err(|e| e.to_string())?;
+        map.insert(tid.clone(), control.clone());
+    }
     // 短暂持锁提取传输上下文，传输过程不占用 SessionManager 锁
     let ctx = {
         let mgr = state.lock().await;
         mgr.transfer_ctx(&id).map_err(|e| e.to_string())?
     };
-    ctx.download_dir(&remote_dir, &local, transfer_id)
+    let result = ctx
+        .download_dir(&remote_dir, &local, control, transfer_id.clone())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    if let Some(tid) = &transfer_id {
+        let mut map = control_map.lock().map_err(|e| e.to_string())?;
+        map.remove(tid);
+    }
+    result
 }
 
 /// 递归上传本地目录到远程
 #[tauri::command]
 pub async fn file_upload_dir(
     state: State<'_, Arc<Mutex<SessionManager>>>,
+    control_map: State<'_, TransferControlMap>,
     id: SessionId,
     local_dir: String,
     remote_dir: String,
     transfer_id: Option<String>,
 ) -> Result<(), String> {
     let local = PathBuf::from(&local_dir);
+    // 注册传输控制句柄，支持暂停/取消
+    let control = Arc::new(TransferControl::new());
+    if let Some(tid) = &transfer_id {
+        let mut map = control_map.lock().map_err(|e| e.to_string())?;
+        map.insert(tid.clone(), control.clone());
+    }
     // 短暂持锁提取传输上下文，传输过程不占用 SessionManager 锁
     let ctx = {
         let mgr = state.lock().await;
         mgr.transfer_ctx(&id).map_err(|e| e.to_string())?
     };
-    ctx.upload_dir(&local, &remote_dir, transfer_id)
+    let result = ctx
+        .upload_dir(&local, &remote_dir, control, transfer_id.clone())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    if let Some(tid) = &transfer_id {
+        let mut map = control_map.lock().map_err(|e| e.to_string())?;
+        map.remove(tid);
+    }
+    result
 }
 
 /// 跨服务器传输文件

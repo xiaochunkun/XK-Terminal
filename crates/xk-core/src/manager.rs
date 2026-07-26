@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
-use tracing::{info, warn};
+use tracing::info;
 use uuid::Uuid;
 
 use xk_protocol::{
@@ -202,6 +202,48 @@ impl SessionManager {
         Ok(session_id)
     }
 
+    /// 测试连接是否可达（连接 → 认证 → 立即断开）。
+    /// 全程使用独立事件通道且不进入会话表：不向前端派发任何 session 事件，
+    /// 不写入 known_hosts，也不弹出主机密钥确认框。
+    pub async fn test_connection(&self, mut config: ConnectionConfig) -> Result<()> {
+        config.id = format!("test-{}", Uuid::new_v4());
+
+        // 独立通道：接收端由后台任务排空并在连接关闭后自然结束
+        let (event_tx, mut event_rx) = mpsc::channel::<SessionEvent>(64);
+        let drain = tokio::spawn(async move { while event_rx.recv().await.is_some() {} });
+
+        let result = match config.protocol {
+            Protocol::Ssh => {
+                self.resolve_ssh_auth(&mut config)?;
+                self.resolve_jump_host_auth(&mut config)?;
+                // known_hosts / pending 传 None：仅验证可达性与认证，不做密钥记录
+                let (cmd_tx, _client_ref) =
+                    SshSession::connect_with_ref(&config, event_tx, None, None).await?;
+                let _ = cmd_tx.send(SessionCommand::Disconnect).await;
+                Ok(())
+            }
+            Protocol::Telnet => {
+                self.resolve_telnet_auth(&mut config)?;
+                let cmd_tx = TelnetSession::connect(&config, event_tx).await?;
+                let _ = cmd_tx.send(SessionCommand::Disconnect).await;
+                Ok(())
+            }
+            Protocol::Ftp => {
+                self.resolve_ftp_auth(&mut config)?;
+                let (cmd_tx, _file_manager) = FtpSession::connect(&config, event_tx).await?;
+                let _ = cmd_tx.send(SessionCommand::Disconnect).await;
+                Ok(())
+            }
+            _ => Err(XkError::Other(format!(
+                "该协议不支持连接测试: {:?}",
+                config.protocol
+            ))),
+        };
+
+        drain.abort();
+        result
+    }
+
     /// 向会话写入数据（用户键盘输入）
     pub async fn write(&self, id: &str, data: Vec<u8>) -> Result<()> {
         let handle = self
@@ -393,10 +435,11 @@ impl SessionManager {
         id: &str,
         remote_dir: &str,
         local_dir: &Path,
+        control: Arc<TransferControl>,
         transfer_id: Option<String>,
     ) -> Result<()> {
         self.transfer_ctx(id)?
-            .download_dir(remote_dir, local_dir, transfer_id)
+            .download_dir(remote_dir, local_dir, control, transfer_id)
             .await
     }
 
@@ -406,10 +449,11 @@ impl SessionManager {
         id: &str,
         local_dir: &Path,
         remote_dir: &str,
+        control: Arc<TransferControl>,
         transfer_id: Option<String>,
     ) -> Result<()> {
         self.transfer_ctx(id)?
-            .upload_dir(local_dir, remote_dir, transfer_id)
+            .upload_dir(local_dir, remote_dir, control, transfer_id)
             .await
     }
 
@@ -760,21 +804,6 @@ impl SessionManager {
         self.secrets.as_ref()
     }
 
-    /// 清理已关闭的会话（cmd_tx 已关闭的）
-    pub fn cleanup_closed(&mut self) {
-        let before = self.sessions.len();
-        self.sessions.retain(|id, handle| {
-            let alive = !handle.cmd_tx.is_closed();
-            if !alive {
-                warn!(session_id = %id, "removing stale session");
-            }
-            alive
-        });
-        let removed = before - self.sessions.len();
-        if removed > 0 {
-            info!(removed, "cleaned up stale sessions");
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1030,11 +1059,12 @@ impl TransferCtx {
         result
     }
 
-    /// 递归下载远程目录到本地
+    /// 递归下载远程目录到本地（每个文件之间响应暂停/取消）
     pub async fn download_dir(
         &self,
         remote_dir: &str,
         local_dir: &Path,
+        control: Arc<TransferControl>,
         transfer_id: Option<String>,
     ) -> Result<()> {
         let fm = &self.fm;
@@ -1067,6 +1097,10 @@ impl TransferCtx {
         let prefix_len = remote_prefix.len();
 
         for (remote_path, size) in &file_list {
+            // 暂停时在此等待，取消则直接中止（不发完成事件）
+            if control.check_point().await {
+                return Ok(());
+            }
             // 计算相对路径
             let rel = &remote_path[prefix_len..];
             let local_path = local_dir.join(rel.trim_start_matches('/'));
@@ -1106,11 +1140,12 @@ impl TransferCtx {
         Ok(())
     }
 
-    /// 递归上传本地目录到远程
+    /// 递归上传本地目录到远程（每个文件之间响应暂停/取消）
     pub async fn upload_dir(
         &self,
         local_dir: &Path,
         remote_dir: &str,
+        control: Arc<TransferControl>,
         transfer_id: Option<String>,
     ) -> Result<()> {
         let fm = &self.fm;
@@ -1150,6 +1185,10 @@ impl TransferCtx {
         let local_prefix = local_dir.to_string_lossy();
 
         for (local_path, size) in &file_list {
+            // 暂停时在此等待，取消则直接中止（不发完成事件）
+            if control.check_point().await {
+                return Ok(());
+            }
             let local_str = local_path.to_string_lossy();
             let rel = local_str
                 .strip_prefix(local_prefix.as_ref())

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -26,6 +26,8 @@ struct TunnelHandle {
     pub rule: PortForwardRule,
     pub state: TunnelState,
     shutdown_tx: mpsc::Sender<()>,
+    /// 取消广播：停止隧道时通知所有已建立的转发连接立即断开
+    cancel_tx: watch::Sender<bool>,
 }
 
 /// 隧道运行时管理器
@@ -48,14 +50,15 @@ impl TunnelManager {
     ) -> Result<TunnelId> {
         let tunnel_id = Uuid::new_v4().to_string();
         let (shutdown_tx, shutdown_rx) = mpsc::channel::<()>(1);
+        let (cancel_tx, cancel_rx) = watch::channel(false);
 
         match rule.direction {
             TunnelDirection::LocalForward => {
-                self.start_local_forward(&tunnel_id, rule, ssh_ref, shutdown_rx)
+                self.start_local_forward(&tunnel_id, rule, ssh_ref, shutdown_rx, cancel_rx)
                     .await?;
             }
             TunnelDirection::Dynamic => {
-                self.start_dynamic(&tunnel_id, rule, ssh_ref, shutdown_rx)
+                self.start_dynamic(&tunnel_id, rule, ssh_ref, shutdown_rx, cancel_rx)
                     .await?;
             }
             TunnelDirection::RemoteForward => {
@@ -72,6 +75,7 @@ impl TunnelManager {
                     connected_since: chrono::Utc::now().timestamp(),
                 },
                 shutdown_tx,
+                cancel_tx,
             },
         );
 
@@ -87,6 +91,8 @@ impl TunnelManager {
             .ok_or_else(|| XkError::Other(format!("tunnel not found: {id}")))?;
         // 发送 shutdown 信号，listener task 会退出
         let _ = handle.shutdown_tx.send(()).await;
+        // 广播取消，已建立的转发连接立即断开（handle 随后 drop，接收端也会感知）
+        let _ = handle.cancel_tx.send(true);
         info!(tunnel_id = %id, "tunnel stopped");
         Ok(())
     }
@@ -162,6 +168,7 @@ impl TunnelManager {
         rule: &PortForwardRule,
         ssh_ref: SshClientRef,
         mut shutdown_rx: mpsc::Receiver<()>,
+        cancel_rx: watch::Receiver<bool>,
     ) -> Result<()> {
         let listener = TcpListener::bind(format!("127.0.0.1:{}", rule.local_port))
             .await
@@ -192,8 +199,9 @@ impl TunnelManager {
                                 let rh = remote_host.clone();
                                 let rp = remote_port;
                                 let t = tid.clone();
+                                let cancel = cancel_rx.clone();
                                 tokio::spawn(async move {
-                                    if let Err(e) = handle_local_forward(stream, &ssh, &rh, rp, &t).await {
+                                    if let Err(e) = handle_local_forward(stream, &ssh, &rh, rp, &t, cancel).await {
                                         warn!(tunnel_id = %t, error = %e, "local forward connection error");
                                     }
                                 });
@@ -223,6 +231,7 @@ impl TunnelManager {
         rule: &PortForwardRule,
         ssh_ref: SshClientRef,
         mut shutdown_rx: mpsc::Receiver<()>,
+        cancel_rx: watch::Receiver<bool>,
     ) -> Result<()> {
         let listener = TcpListener::bind(format!("127.0.0.1:{}", rule.local_port))
             .await
@@ -249,8 +258,9 @@ impl TunnelManager {
                                 info!(tunnel_id = %tid, peer = %addr, "accepted SOCKS5 connection");
                                 let ssh = ssh_ref.clone();
                                 let t = tid.clone();
+                                let cancel = cancel_rx.clone();
                                 tokio::spawn(async move {
-                                    if let Err(e) = handle_socks5(stream, &ssh, &t).await {
+                                    if let Err(e) = handle_socks5(stream, &ssh, &t, cancel).await {
                                         warn!(tunnel_id = %t, error = %e, "SOCKS5 connection error");
                                     }
                                 });
@@ -282,18 +292,25 @@ async fn handle_local_forward(
     remote_host: &str,
     remote_port: u16,
     tunnel_id: &str,
+    mut cancel_rx: watch::Receiver<bool>,
 ) -> Result<()> {
     let mut channel_stream = ssh_ref
         .open_direct_tcpip(remote_host, remote_port as u32, "127.0.0.1", 0)
         .await?;
 
-    match tokio::io::copy_bidirectional(&mut local, &mut channel_stream).await {
-        Ok((c2s, s2c)) => {
-            info!(tunnel_id = %tunnel_id, client_to_server = c2s, server_to_client = s2c, "local forward pipe closed");
-        }
-        Err(e) => {
-            // 连接正常关闭也会产生 error，仅 debug 级别
-            warn!(tunnel_id = %tunnel_id, error = %e, "local forward pipe error");
+    // 同时等待 pipe 结束与隧道取消信号（发送端 drop 时 changed 返回 Err，同样退出）
+    tokio::select! {
+        result = tokio::io::copy_bidirectional(&mut local, &mut channel_stream) => match result {
+            Ok((c2s, s2c)) => {
+                info!(tunnel_id = %tunnel_id, client_to_server = c2s, server_to_client = s2c, "local forward pipe closed");
+            }
+            Err(e) => {
+                // 连接正常关闭也会产生 error，仅 debug 级别
+                warn!(tunnel_id = %tunnel_id, error = %e, "local forward pipe error");
+            }
+        },
+        _ = cancel_rx.changed() => {
+            info!(tunnel_id = %tunnel_id, "tunnel stopped, closing active local forward connection");
         }
     }
     Ok(())
@@ -304,6 +321,7 @@ async fn handle_socks5(
     mut stream: TcpStream,
     ssh_ref: &SshClientRef,
     tunnel_id: &str,
+    mut cancel_rx: watch::Receiver<bool>,
 ) -> Result<()> {
     // ── 1. 版本协商 ──
     // TCP 是字节流，客户端可能分包发送，必须按协议长度字段用 read_exact 分段读取
@@ -400,13 +418,18 @@ async fn handle_socks5(
         XkError::Other(format!("SOCKS5 write reply: {e}"))
     })?;
 
-    // ── 5. 双向 pipe ──
-    match tokio::io::copy_bidirectional(&mut stream, &mut channel_stream).await {
-        Ok((c2s, s2c)) => {
-            info!(tunnel_id = %tunnel_id, c2s, s2c, "SOCKS5 pipe closed");
-        }
-        Err(e) => {
-            warn!(tunnel_id = %tunnel_id, error = %e, "SOCKS5 pipe error");
+    // ── 5. 双向 pipe（同时等待隧道取消信号） ──
+    tokio::select! {
+        result = tokio::io::copy_bidirectional(&mut stream, &mut channel_stream) => match result {
+            Ok((c2s, s2c)) => {
+                info!(tunnel_id = %tunnel_id, c2s, s2c, "SOCKS5 pipe closed");
+            }
+            Err(e) => {
+                warn!(tunnel_id = %tunnel_id, error = %e, "SOCKS5 pipe error");
+            }
+        },
+        _ = cancel_rx.changed() => {
+            info!(tunnel_id = %tunnel_id, "tunnel stopped, closing active SOCKS5 connection");
         }
     }
     Ok(())

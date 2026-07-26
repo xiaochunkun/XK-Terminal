@@ -167,18 +167,16 @@ pub async fn telnet_connect(
     Ok(session_id)
 }
 
-/// 测试连接是否可达（连接 → 认证 → 立即断开）
+/// 测试连接是否可达（连接 → 认证 → 立即断开）。
+/// 静默执行：不进入会话表、不派发 session 事件、不写 known_hosts。
 #[tauri::command]
 pub async fn test_connection(
     state: State<'_, Arc<Mutex<SessionManager>>>,
     config: ConnectionConfig,
 ) -> Result<String, String> {
-    let mut mgr = state.lock().await;
-    match mgr.connect(config).await {
-        Ok(session_id) => {
-            let _ = mgr.disconnect(&session_id).await;
-            Ok("连接成功".into())
-        }
+    let mgr = state.lock().await;
+    match mgr.test_connection(config).await {
+        Ok(()) => Ok("连接成功".into()),
         Err(e) => Err(e.to_string()),
     }
 }

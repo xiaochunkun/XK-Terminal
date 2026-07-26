@@ -336,8 +336,12 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
           });
           const targetDir = `${localDir}/${entry.name}`;
           await api.fileDownloadDir(sessionId, entry.path, targetDir, tid);
-          updateTransfer(sessionId, tid, { status: 'done', completedAt: Date.now() });
-          successCount++;
+          // 用户取消时后端正常返回，不能覆盖「已取消」状态
+          const cur = useTransferStore.getState().transfers[sessionId]?.find((t) => t.id === tid);
+          if (cur?.status !== 'error') {
+            updateTransfer(sessionId, tid, { status: 'done', completedAt: Date.now() });
+            successCount++;
+          }
         } else {
           const localPath = await pickDownloadPath(entry.name);
           if (!localPath) continue;
