@@ -65,6 +65,7 @@ fn main() {
     // 传输控制表（独立于 SessionManager 锁，避免死锁）
     let transfer_control_map = new_transfer_control_map();
     let mcp_state_for_setup = mcp_state.clone();
+    let manager_for_bridge = manager.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -131,7 +132,12 @@ fn main() {
         ])
         .setup(move |app| {
             // 启动事件桥接
-            bridge::spawn_event_bridge(app.handle().clone(), event_rx, mcp_state_for_setup.clone());
+            bridge::spawn_event_bridge(
+                app.handle().clone(),
+                event_rx,
+                mcp_state_for_setup.clone(),
+                manager_for_bridge.clone(),
+            );
 
             let mcp_state_clone = mcp_state_for_setup.clone();
             tauri::async_runtime::spawn(async move {

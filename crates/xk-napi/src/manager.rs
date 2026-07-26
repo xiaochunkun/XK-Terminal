@@ -379,6 +379,7 @@ impl NapiSessionManager {
             std::path::Path::new(&local_path),
             &remote_path,
             control,
+            None,
         )
         .await
         .to_napi()
@@ -399,6 +400,7 @@ impl NapiSessionManager {
             &remote_path,
             std::path::Path::new(&local_path),
             control,
+            None,
         )
         .await
         .to_napi()

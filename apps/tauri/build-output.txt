@@ -1,0 +1,2 @@
+src/components/connection/ConnectionList.test.tsx(2,37): error TS6133: 'waitFor' is declared but its value is never read.
+src/components/connection/ConnectionList.tsx(314,7): error TS2322: Type 'number' is not assignable to type 'Timeout'.

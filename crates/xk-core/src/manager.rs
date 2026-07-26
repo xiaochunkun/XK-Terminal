@@ -26,8 +26,9 @@ use xk_ssh::{
 };
 use xk_telnet::TelnetSession;
 
+use serde_json::json;
 use xk_ai::{AiService, ToolDefinition};
-use xk_protocol::{AiConfig, ChatMessage, ExecResult, PortForwardRule, TunnelState};
+use xk_protocol::{AiConfig, AppSettings, ChatMessage, ExecResult, PortForwardRule, ToolCall, TunnelState};
 
 use crate::tunnel::{self, TunnelId, TunnelManager};
 
@@ -102,12 +103,13 @@ impl SessionManager {
         secrets: Arc<dyn SecretStore>,
     ) -> Self {
         let known_hosts_path = storage.config_dir().join("known_hosts.json");
+        let settings = storage.load_settings().unwrap_or_else(|_| AppSettings::default());
         Self {
             sessions: HashMap::new(),
             event_tx,
             storage,
             secrets,
-            ai: AiService::new(),
+            ai: AiService::new_with_settings(&settings),
             tunnel_manager: TunnelManager::new(),
             known_hosts_path,
             host_key_pending: new_host_key_pending_map(),
@@ -251,6 +253,11 @@ impl SessionManager {
         Ok(())
     }
 
+    /// 移除已关闭会话的句柄（远端关闭时由事件桥调用，避免句柄泄漏）
+    pub fn remove_closed(&mut self, id: &str) {
+        self.sessions.remove(id);
+    }
+
     /// 返回活跃会话数
     pub fn session_count(&self) -> usize {
         self.sessions.len()
@@ -297,6 +304,17 @@ impl SessionManager {
     }
 
     /// 获取会话的文件管理器
+    /// 提取传输上下文（文件管理器 + 事件通道）。
+    /// 调用方可在短暂持有 SessionManager 锁期间获取上下文，
+    /// 随后在锁外执行耗时传输，避免阻塞键盘输入等其他命令。
+    pub fn transfer_ctx(&self, id: &str) -> Result<TransferCtx> {
+        Ok(TransferCtx {
+            session_id: id.to_string(),
+            fm: self.get_file_manager(id)?,
+            event_tx: self.event_tx.clone(),
+        })
+    }
+
     fn get_file_manager(&self, id: &str) -> Result<Arc<dyn FileManager>> {
         let handle = self
             .sessions
@@ -332,75 +350,11 @@ impl SessionManager {
         local: &Path,
         remote: &str,
         control: Arc<TransferControl>,
+        transfer_id: Option<String>,
     ) -> Result<()> {
-        let file_name = local
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-
-        // 读取本地文件
-        let data = tokio::fs::read(local)
+        self.transfer_ctx(id)?
+            .upload(local, remote, control, transfer_id)
             .await
-            .map_err(|e| XkError::Io(format!("read local {}: {e}", local.display())))?;
-        let bytes_total = data.len() as u64;
-
-        // 发送开始事件
-        let _ = self
-            .event_tx
-            .send(SessionEvent::TransferProgress {
-                session_id: id.to_string(),
-                file_name: file_name.clone(),
-                files_done: 0,
-                files_total: 1,
-                bytes_done: 0,
-                bytes_total,
-            })
-            .await;
-
-        // 进度中继通道：上传实现产生 (bytes_done, bytes_total) → relay 任务转发为 SessionEvent
-        let (progress_tx, mut progress_rx) = mpsc::channel::<(u64, u64)>(64);
-        let event_tx = self.event_tx.clone();
-        let sid = id.to_string();
-        let fname = file_name.clone();
-        let relay = tokio::spawn(async move {
-            while let Some((done, total)) = progress_rx.recv().await {
-                let _ = event_tx
-                    .send(SessionEvent::TransferProgress {
-                        session_id: sid.clone(),
-                        file_name: fname.clone(),
-                        files_done: 0,
-                        files_total: 1,
-                        bytes_done: done,
-                        bytes_total: total,
-                    })
-                    .await;
-            }
-        });
-
-        let fm = self.get_file_manager(id)?;
-        let result = fm
-            .upload_bytes_with_control(&data, remote, control.clone(), progress_tx)
-            .await;
-
-        // 等待 relay 任务排干剩余事件
-        let _ = relay.await;
-
-        // 若取消，不发完成事件
-        if !control.is_cancelled() {
-            let _ = self
-                .event_tx
-                .send(SessionEvent::TransferProgress {
-                    session_id: id.to_string(),
-                    file_name,
-                    files_done: 1,
-                    files_total: 1,
-                    bytes_done: bytes_total,
-                    bytes_total,
-                })
-                .await;
-        }
-
-        result
     }
 
     pub async fn file_download(
@@ -409,88 +363,11 @@ impl SessionManager {
         remote: &str,
         local: &Path,
         control: Arc<TransferControl>,
+        transfer_id: Option<String>,
     ) -> Result<()> {
-        let file_name = remote.rsplit('/').next().unwrap_or(remote).to_string();
-
-        // 下载到 .part 临时文件，完成后改名
-        let temp_path = PathBuf::from(format!("{}.part", local.display()));
-
-        // 发送开始事件
-        let _ = self
-            .event_tx
-            .send(SessionEvent::TransferProgress {
-                session_id: id.to_string(),
-                file_name: file_name.clone(),
-                files_done: 0,
-                files_total: 1,
-                bytes_done: 0,
-                bytes_total: 0,
-            })
-            .await;
-
-        // 进度中继通道：下载实现产生 (bytes_done, bytes_total) → relay 任务转发为 SessionEvent
-        let (progress_tx, mut progress_rx) = mpsc::channel::<(u64, u64)>(64);
-        let event_tx = self.event_tx.clone();
-        let sid = id.to_string();
-        let fname = file_name.clone();
-        let relay = tokio::spawn(async move {
-            while let Some((done, total)) = progress_rx.recv().await {
-                let _ = event_tx
-                    .send(SessionEvent::TransferProgress {
-                        session_id: sid.clone(),
-                        file_name: fname.clone(),
-                        files_done: 0,
-                        files_total: 1,
-                        bytes_done: done,
-                        bytes_total: total,
-                    })
-                    .await;
-            }
-        });
-
-        let fm = self.get_file_manager(id)?;
-        let result = fm
-            .download_with_control(remote, &temp_path, control.clone(), progress_tx)
-            .await;
-
-        // 等待 relay 任务排干剩余事件
-        let _ = relay.await;
-
-        match &result {
-            Ok(()) if !control.is_cancelled() => {
-                // 成功：删除旧文件（Windows rename 不会自动覆盖）后改名
-                let _ = tokio::fs::remove_file(local).await;
-                tokio::fs::rename(&temp_path, local)
-                    .await
-                    .map_err(|e| XkError::Io(format!("rename temp file: {e}")))?;
-
-                let done_bytes = tokio::fs::metadata(local)
-                    .await
-                    .map(|m| m.len())
-                    .unwrap_or(0);
-                let _ = self
-                    .event_tx
-                    .send(SessionEvent::TransferProgress {
-                        session_id: id.to_string(),
-                        file_name,
-                        files_done: 1,
-                        files_total: 1,
-                        bytes_done: done_bytes,
-                        bytes_total: done_bytes,
-                    })
-                    .await;
-            }
-            _ if control.is_cancelled() => {
-                // 取消：删除临时文件
-                let _ = tokio::fs::remove_file(&temp_path).await;
-            }
-            _ => {
-                // 出错：保留 .part 文件（可作为将来续传基础）
-                info!(path = %temp_path.display(), "keeping .part file for potential resume");
-            }
-        }
-
-        result
+        self.transfer_ctx(id)?
+            .download(remote, local, control, transfer_id)
+            .await
     }
 
     pub async fn file_read(&self, id: &str, path: &str) -> Result<String> {
@@ -516,73 +393,11 @@ impl SessionManager {
         id: &str,
         remote_dir: &str,
         local_dir: &Path,
+        transfer_id: Option<String>,
     ) -> Result<()> {
-        let fm = self.get_file_manager(id)?;
-
-        // 收集所有文件列表
-        let mut file_list: Vec<(String, u64)> = Vec::new();
-        let mut dirs_to_scan = vec![remote_dir.to_string()];
-        while let Some(dir) = dirs_to_scan.pop() {
-            let entries = fm.list(&dir).await?;
-            for entry in entries {
-                if entry.is_dir {
-                    dirs_to_scan.push(entry.path.clone());
-                } else {
-                    file_list.push((entry.path.clone(), entry.size));
-                }
-            }
-        }
-
-        let files_total = file_list.len();
-        let bytes_total: u64 = file_list.iter().map(|(_, s)| *s).sum();
-        let mut files_done = 0usize;
-        let mut bytes_done = 0u64;
-
-        // 创建本地根目录
-        tokio::fs::create_dir_all(local_dir)
+        self.transfer_ctx(id)?
+            .download_dir(remote_dir, local_dir, transfer_id)
             .await
-            .map_err(|e| XkError::Io(format!("create local dir: {e}")))?;
-
-        let remote_prefix = remote_dir.trim_end_matches('/');
-        let prefix_len = remote_prefix.len();
-
-        for (remote_path, size) in &file_list {
-            // 计算相对路径
-            let rel = &remote_path[prefix_len..];
-            let local_path = local_dir.join(rel.trim_start_matches('/'));
-
-            // 创建父目录
-            if let Some(parent) = local_path.parent() {
-                tokio::fs::create_dir_all(parent)
-                    .await
-                    .map_err(|e| XkError::Io(format!("create dir: {e}")))?;
-            }
-
-            // 下载文件
-            fm.download(remote_path, &local_path).await?;
-            files_done += 1;
-            bytes_done += size;
-
-            // 发送进度
-            let file_name = remote_path
-                .rsplit('/')
-                .next()
-                .unwrap_or(remote_path)
-                .to_string();
-            let _ = self
-                .event_tx
-                .send(SessionEvent::TransferProgress {
-                    session_id: id.to_string(),
-                    file_name,
-                    files_done,
-                    files_total,
-                    bytes_done,
-                    bytes_total,
-                })
-                .await;
-        }
-
-        Ok(())
     }
 
     /// 递归上传本地目录到远程
@@ -591,84 +406,11 @@ impl SessionManager {
         id: &str,
         local_dir: &Path,
         remote_dir: &str,
+        transfer_id: Option<String>,
     ) -> Result<()> {
-        let fm = self.get_file_manager(id)?;
-
-        // 收集所有本地文件
-        let mut file_list: Vec<(std::path::PathBuf, u64)> = Vec::new();
-        let mut dirs_to_scan = vec![local_dir.to_path_buf()];
-        while let Some(dir) = dirs_to_scan.pop() {
-            let mut read_dir = tokio::fs::read_dir(&dir)
-                .await
-                .map_err(|e| XkError::Io(format!("read local dir: {e}")))?;
-            while let Ok(Some(entry)) = read_dir.next_entry().await {
-                let ft = entry
-                    .file_type()
-                    .await
-                    .map_err(|e| XkError::Io(e.to_string()))?;
-                if ft.is_dir() {
-                    dirs_to_scan.push(entry.path());
-                } else {
-                    let meta = entry
-                        .metadata()
-                        .await
-                        .map_err(|e| XkError::Io(e.to_string()))?;
-                    file_list.push((entry.path(), meta.len()));
-                }
-            }
-        }
-
-        let files_total = file_list.len();
-        let bytes_total: u64 = file_list.iter().map(|(_, s)| *s).sum();
-        let mut files_done = 0usize;
-        let mut bytes_done = 0u64;
-
-        // 创建远程根目录
-        let _ = fm.mkdir(remote_dir).await;
-
-        let local_prefix = local_dir.to_string_lossy();
-
-        for (local_path, size) in &file_list {
-            let local_str = local_path.to_string_lossy();
-            let rel = local_str
-                .strip_prefix(local_prefix.as_ref())
-                .unwrap_or(&local_str);
-            let rel_unix = rel.replace('\\', "/");
-            let remote_path = if remote_dir.ends_with('/') {
-                format!("{}{}", remote_dir.trim_end_matches('/'), rel_unix)
-            } else {
-                format!("{}{}", remote_dir, rel_unix)
-            };
-
-            // 创建远程父目录
-            if let Some(parent) = remote_path.rsplit_once('/') {
-                let _ = fm.mkdir(parent.0).await;
-            }
-
-            // 上传文件
-            fm.upload(local_path, &remote_path).await?;
-            files_done += 1;
-            bytes_done += size;
-
-            // 发送进度
-            let file_name = local_path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let _ = self
-                .event_tx
-                .send(SessionEvent::TransferProgress {
-                    session_id: id.to_string(),
-                    file_name,
-                    files_done,
-                    files_total,
-                    bytes_done,
-                    bytes_total,
-                })
-                .await;
-        }
-
-        Ok(())
+        self.transfer_ctx(id)?
+            .upload_dir(local_dir, remote_dir, transfer_id)
+            .await
     }
 
     /// 跨服务器传输（源会话 → 目标会话）
@@ -854,6 +596,14 @@ impl SessionManager {
 
     /// 在远程 SSH 会话上执行命令，返回 stdout/stderr/exit_code
     pub async fn exec(&self, id: &str, cmd: &str) -> Result<ExecResult> {
+        let cmd_tx = self.exec_channel(id)?;
+        exec_via_channel(cmd_tx, cmd).await
+    }
+
+    /// 获取 SSH 会话的命令通道。
+    /// 命令层可在短暂持锁期间取出通道，随后在锁外调用
+    /// [`exec_via_channel`]，避免长命令阻塞其他操作。
+    pub fn exec_channel(&self, id: &str) -> Result<mpsc::Sender<SessionCommand>> {
         let handle = self
             .sessions
             .get(id)
@@ -863,15 +613,7 @@ impl SessionManager {
                 "exec only supported for SSH sessions".into(),
             ));
         }
-        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
-        handle
-            .cmd_tx
-            .send(SessionCommand::Exec(cmd.to_string(), reply_tx))
-            .await
-            .map_err(|_| XkError::Other("session command channel closed".into()))?;
-        reply_rx
-            .await
-            .map_err(|_| XkError::Other("exec reply dropped".into()))
+        Ok(handle.cmd_tx.clone())
     }
 
     /// 调用 AI Chat API（转发到 AiService）
@@ -885,6 +627,64 @@ impl SessionManager {
         self.ai.chat(config, api_key, messages, tools).await
     }
 
+    pub fn ai_log_event(&self, event: &str, payload: serde_json::Value) {
+        self.ai.log_event(event, payload);
+    }
+
+    pub fn log_ai_tool_round_start(&self, conversation_id: Option<&str>, round: u16, tool_calls: &[ToolCall]) {
+        self.ai.log_event(
+            "ai.tool.round.start",
+            json!({
+                "conversation_id": conversation_id,
+                "round": round,
+                "tool_calls": tool_calls,
+            }),
+        );
+    }
+
+    pub fn log_ai_tool_call(&self, conversation_id: Option<&str>, round: u16, tool_call: &ToolCall) {
+        self.ai.log_event(
+            "ai.tool.call",
+            json!({
+                "conversation_id": conversation_id,
+                "round": round,
+                "tool_call": tool_call,
+            }),
+        );
+    }
+
+    pub fn log_ai_tool_result(
+        &self,
+        conversation_id: Option<&str>,
+        round: u16,
+        tool_call_id: &str,
+        command: &str,
+        exec_result: Option<&ExecResult>,
+        result_content: &str,
+    ) {
+        self.ai.log_event(
+            "ai.tool.result",
+            json!({
+                "conversation_id": conversation_id,
+                "round": round,
+                "tool_call_id": tool_call_id,
+                "command": command,
+                "exec_result": exec_result,
+                "result_content": result_content,
+            }),
+        );
+    }
+
+    pub fn reload_ai_service(&mut self) {
+        let settings = self.storage.load_settings().unwrap_or_else(|_| AppSettings::default());
+        self.ai = AiService::new_with_settings(&settings);
+    }
+
+    /// 克隆 AI 服务句柄（命令层短暂持锁取出后，在锁外发起耗时的 HTTP 请求）
+    pub fn ai_service(&self) -> AiService {
+        self.ai.clone()
+    }
+
     // ── 端口转发隧道 ──
 
     /// 启动端口转发隧道
@@ -893,6 +693,9 @@ impl SessionManager {
             &rule.transport,
             self.storage.as_ref(),
             self.secrets.as_ref(),
+            Some(self.event_tx.clone()),
+            Some(self.known_hosts_path.clone()),
+            Some(self.host_key_pending.clone()),
         )
         .await?;
         self.tunnel_manager.start(rule, ssh_ref).await
@@ -918,44 +721,33 @@ impl SessionManager {
             .ok_or_else(|| XkError::Other("failed to parse monitor metrics".into()))
     }
 
-    /// 批量执行命令（逐一 exec，收集结果）
+    /// 批量执行命令（并发 exec，按输入顺序收集结果）
     pub async fn batch_exec(&self, ids: &[String], cmd: &str) -> Vec<(String, Result<ExecResult>)> {
-        let mut results = Vec::with_capacity(ids.len());
-        for id in ids {
-            let result = self.exec(id, cmd).await;
-            results.push((id.clone(), result));
+        let mut slots: Vec<Option<(String, Result<ExecResult>)>> =
+            ids.iter().map(|_| None).collect();
+        let mut set = tokio::task::JoinSet::new();
+        for (idx, id) in ids.iter().enumerate() {
+            match self.exec_channel(id) {
+                Ok(cmd_tx) => {
+                    let id = id.clone();
+                    let cmd = cmd.to_string();
+                    set.spawn(async move { (idx, id, exec_via_channel(cmd_tx, &cmd).await) });
+                }
+                Err(e) => slots[idx] = Some((id.clone(), Err(e))),
+            }
         }
-        results
+        while let Some(joined) = set.join_next().await {
+            if let Ok((idx, id, result)) = joined {
+                slots[idx] = Some((id, result));
+            }
+        }
+        slots.into_iter().flatten().collect()
     }
 
     /// 快照采集：10 项系统信息
     pub async fn snapshot_capture(&self, id: &str) -> Result<Vec<SnapshotSection>> {
-        let sections = vec![
-            ("system", "系统信息", "uname -a && uptime"),
-            ("resources", "资源使用", "free -h && echo '---' && df -h"),
-            ("packages", "软件包", "dpkg -l 2>/dev/null | tail -20 || rpm -qa 2>/dev/null | tail -20 || echo 'N/A'"),
-            ("ports", "监听端口", "ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null || echo 'N/A'"),
-            ("crontab", "定时任务", "crontab -l 2>/dev/null || echo '无定时任务'"),
-            ("services", "服务状态", "systemctl list-units --type=service --state=running 2>/dev/null | head -30 || echo 'N/A'"),
-            ("confighash", "配置哈希", "md5sum /etc/passwd /etc/shadow /etc/ssh/sshd_config 2>/dev/null || echo 'N/A'"),
-            ("users", "用户列表", "cat /etc/passwd | grep -v nologin | grep -v false"),
-            ("firewall", "防火墙", "iptables -L -n 2>/dev/null || ufw status 2>/dev/null || firewall-cmd --list-all 2>/dev/null || echo '未检测到防火墙'"),
-            ("docker", "Docker", "docker ps -a 2>/dev/null || echo 'Docker 未安装'"),
-        ];
-
-        let mut result = Vec::with_capacity(sections.len());
-        for (key, label, cmd) in sections {
-            let data = match self.exec(id, cmd).await {
-                Ok(exec) => exec.stdout,
-                Err(e) => format!("采集失败: {}", e),
-            };
-            result.push(SnapshotSection {
-                key: key.to_string(),
-                label: label.to_string(),
-                data,
-            });
-        }
-        Ok(result)
+        let cmd_tx = self.exec_channel(id)?;
+        snapshot_capture_via(cmd_tx).await
     }
 
     /// 获取 StorageService 引用
@@ -982,5 +774,422 @@ impl SessionManager {
         if removed > 0 {
             info!(removed, "cleaned up stale sessions");
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 锁外命令执行
+// ---------------------------------------------------------------------------
+
+/// 单条远程命令执行超时（秒）。防止不返回的命令（如交互式命令、tail -f）
+/// 永久占用调用方；持有 SessionManager 锁的调用方超时后即可释放锁。
+const EXEC_TIMEOUT_SECS: u64 = 120;
+
+/// 通过会话命令通道执行命令。不借用 SessionManager，
+/// 命令层可先短暂持锁取出通道（[`SessionManager::exec_channel`]），再在锁外调用。
+pub async fn exec_via_channel(
+    cmd_tx: mpsc::Sender<SessionCommand>,
+    cmd: &str,
+) -> Result<ExecResult> {
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    cmd_tx
+        .send(SessionCommand::Exec(cmd.to_string(), reply_tx))
+        .await
+        .map_err(|_| XkError::Other("session command channel closed".into()))?;
+    match tokio::time::timeout(std::time::Duration::from_secs(EXEC_TIMEOUT_SECS), reply_rx).await {
+        Ok(Ok(result)) => Ok(result),
+        Ok(Err(_)) => Err(XkError::Other("exec reply dropped".into())),
+        Err(_) => Err(XkError::Other(format!(
+            "exec 超时（超过 {EXEC_TIMEOUT_SECS} 秒未返回），命令可能未退出"
+        ))),
+    }
+}
+
+/// 快照采集实现：通过命令通道逐项执行，可在 SessionManager 锁外调用
+pub async fn snapshot_capture_via(
+    cmd_tx: mpsc::Sender<SessionCommand>,
+) -> Result<Vec<SnapshotSection>> {
+    let sections = vec![
+        ("system", "系统信息", "uname -a && uptime"),
+        ("resources", "资源使用", "free -h && echo '---' && df -h"),
+        ("packages", "软件包", "dpkg -l 2>/dev/null | tail -20 || rpm -qa 2>/dev/null | tail -20 || echo 'N/A'"),
+        ("ports", "监听端口", "ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null || echo 'N/A'"),
+        ("crontab", "定时任务", "crontab -l 2>/dev/null || echo '无定时任务'"),
+        ("services", "服务状态", "systemctl list-units --type=service --state=running 2>/dev/null | head -30 || echo 'N/A'"),
+        ("confighash", "配置哈希", "md5sum /etc/passwd /etc/shadow /etc/ssh/sshd_config 2>/dev/null || echo 'N/A'"),
+        ("users", "用户列表", "cat /etc/passwd | grep -v nologin | grep -v false"),
+        ("firewall", "防火墙", "iptables -L -n 2>/dev/null || ufw status 2>/dev/null || firewall-cmd --list-all 2>/dev/null || echo '未检测到防火墙'"),
+        ("docker", "Docker", "docker ps -a 2>/dev/null || echo 'Docker 未安装'"),
+    ];
+
+    let mut result = Vec::with_capacity(sections.len());
+    for (key, label, cmd) in sections {
+        let data = match exec_via_channel(cmd_tx.clone(), cmd).await {
+            Ok(exec) => exec.stdout,
+            Err(e) => format!("采集失败: {}", e),
+        };
+        result.push(SnapshotSection {
+            key: key.to_string(),
+            label: label.to_string(),
+            data,
+        });
+    }
+    Ok(result)
+}
+
+// ---------------------------------------------------------------------------
+// TransferCtx：脱离 SessionManager 锁执行文件传输
+// ---------------------------------------------------------------------------
+
+/// 文件传输上下文。
+///
+/// 通过 [`SessionManager::transfer_ctx`] 在短暂持锁期间提取，
+/// 之后的传输过程完全不占用 SessionManager 锁，
+/// 保证传输期间键盘输入、终端 resize 等命令不被阻塞。
+pub struct TransferCtx {
+    session_id: String,
+    fm: Arc<dyn FileManager>,
+    event_tx: mpsc::Sender<SessionEvent>,
+}
+
+impl TransferCtx {
+    /// 上传单个本地文件到远程
+    pub async fn upload(
+        &self,
+        local: &Path,
+        remote: &str,
+        control: Arc<TransferControl>,
+        transfer_id: Option<String>,
+    ) -> Result<()> {
+        let file_name = local
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        // 读取本地文件
+        let data = tokio::fs::read(local)
+            .await
+            .map_err(|e| XkError::Io(format!("read local {}: {e}", local.display())))?;
+        let bytes_total = data.len() as u64;
+
+        // 发送开始事件
+        let _ = self
+            .event_tx
+            .send(SessionEvent::TransferProgress {
+                session_id: self.session_id.clone(),
+                transfer_id: transfer_id.clone(),
+                file_name: file_name.clone(),
+                files_done: 0,
+                files_total: 1,
+                bytes_done: 0,
+                bytes_total,
+            })
+            .await;
+
+        // 进度中继通道：上传实现产生 (bytes_done, bytes_total) → relay 任务转发为 SessionEvent
+        let (progress_tx, mut progress_rx) = mpsc::channel::<(u64, u64)>(64);
+        let event_tx = self.event_tx.clone();
+        let sid = self.session_id.clone();
+        let tid = transfer_id.clone();
+        let fname = file_name.clone();
+        let relay = tokio::spawn(async move {
+            while let Some((done, total)) = progress_rx.recv().await {
+                let _ = event_tx
+                    .send(SessionEvent::TransferProgress {
+                        session_id: sid.clone(),
+                        transfer_id: tid.clone(),
+                        file_name: fname.clone(),
+                        files_done: 0,
+                        files_total: 1,
+                        bytes_done: done,
+                        bytes_total: total,
+                    })
+                    .await;
+            }
+        });
+
+        let result = self
+            .fm
+            .upload_bytes_with_control(&data, remote, control.clone(), progress_tx)
+            .await;
+
+        // 等待 relay 任务排干剩余事件
+        let _ = relay.await;
+
+        // 若取消，不发完成事件
+        if !control.is_cancelled() {
+            let _ = self
+                .event_tx
+                .send(SessionEvent::TransferProgress {
+                    session_id: self.session_id.clone(),
+                    transfer_id,
+                    file_name,
+                    files_done: 1,
+                    files_total: 1,
+                    bytes_done: bytes_total,
+                    bytes_total,
+                })
+                .await;
+        }
+
+        result
+    }
+
+    /// 下载远程文件到本地
+    pub async fn download(
+        &self,
+        remote: &str,
+        local: &Path,
+        control: Arc<TransferControl>,
+        transfer_id: Option<String>,
+    ) -> Result<()> {
+        let file_name = remote.rsplit('/').next().unwrap_or(remote).to_string();
+
+        // 下载到 .part 临时文件，完成后改名
+        let temp_path = PathBuf::from(format!("{}.part", local.display()));
+
+        // 发送开始事件
+        let _ = self
+            .event_tx
+            .send(SessionEvent::TransferProgress {
+                session_id: self.session_id.clone(),
+                transfer_id: transfer_id.clone(),
+                file_name: file_name.clone(),
+                files_done: 0,
+                files_total: 1,
+                bytes_done: 0,
+                bytes_total: 0,
+            })
+            .await;
+
+        // 进度中继通道：下载实现产生 (bytes_done, bytes_total) → relay 任务转发为 SessionEvent
+        let (progress_tx, mut progress_rx) = mpsc::channel::<(u64, u64)>(64);
+        let event_tx = self.event_tx.clone();
+        let sid = self.session_id.clone();
+        let tid = transfer_id.clone();
+        let fname = file_name.clone();
+        let relay = tokio::spawn(async move {
+            while let Some((done, total)) = progress_rx.recv().await {
+                let _ = event_tx
+                    .send(SessionEvent::TransferProgress {
+                        session_id: sid.clone(),
+                        transfer_id: tid.clone(),
+                        file_name: fname.clone(),
+                        files_done: 0,
+                        files_total: 1,
+                        bytes_done: done,
+                        bytes_total: total,
+                    })
+                    .await;
+            }
+        });
+
+        let result = self
+            .fm
+            .download_with_control(remote, &temp_path, control.clone(), progress_tx)
+            .await;
+
+        // 等待 relay 任务排干剩余事件
+        let _ = relay.await;
+
+        match &result {
+            Ok(()) if !control.is_cancelled() => {
+                // 成功：删除旧文件（Windows rename 不会自动覆盖）后改名
+                let _ = tokio::fs::remove_file(local).await;
+                tokio::fs::rename(&temp_path, local)
+                    .await
+                    .map_err(|e| XkError::Io(format!("rename temp file: {e}")))?;
+
+                let done_bytes = tokio::fs::metadata(local)
+                    .await
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                let _ = self
+                    .event_tx
+                    .send(SessionEvent::TransferProgress {
+                        session_id: self.session_id.clone(),
+                        transfer_id,
+                        file_name,
+                        files_done: 1,
+                        files_total: 1,
+                        bytes_done: done_bytes,
+                        bytes_total: done_bytes,
+                    })
+                    .await;
+            }
+            _ if control.is_cancelled() => {
+                // 取消：删除临时文件
+                let _ = tokio::fs::remove_file(&temp_path).await;
+            }
+            _ => {
+                // 出错：保留 .part 文件（可作为将来续传基础）
+                info!(path = %temp_path.display(), "keeping .part file for potential resume");
+            }
+        }
+
+        result
+    }
+
+    /// 递归下载远程目录到本地
+    pub async fn download_dir(
+        &self,
+        remote_dir: &str,
+        local_dir: &Path,
+        transfer_id: Option<String>,
+    ) -> Result<()> {
+        let fm = &self.fm;
+
+        // 收集所有文件列表
+        let mut file_list: Vec<(String, u64)> = Vec::new();
+        let mut dirs_to_scan = vec![remote_dir.to_string()];
+        while let Some(dir) = dirs_to_scan.pop() {
+            let entries = fm.list(&dir).await?;
+            for entry in entries {
+                if entry.is_dir {
+                    dirs_to_scan.push(entry.path.clone());
+                } else {
+                    file_list.push((entry.path.clone(), entry.size));
+                }
+            }
+        }
+
+        let files_total = file_list.len();
+        let bytes_total: u64 = file_list.iter().map(|(_, s)| *s).sum();
+        let mut files_done = 0usize;
+        let mut bytes_done = 0u64;
+
+        // 创建本地根目录
+        tokio::fs::create_dir_all(local_dir)
+            .await
+            .map_err(|e| XkError::Io(format!("create local dir: {e}")))?;
+
+        let remote_prefix = remote_dir.trim_end_matches('/');
+        let prefix_len = remote_prefix.len();
+
+        for (remote_path, size) in &file_list {
+            // 计算相对路径
+            let rel = &remote_path[prefix_len..];
+            let local_path = local_dir.join(rel.trim_start_matches('/'));
+
+            // 创建父目录
+            if let Some(parent) = local_path.parent() {
+                tokio::fs::create_dir_all(parent)
+                    .await
+                    .map_err(|e| XkError::Io(format!("create dir: {e}")))?;
+            }
+
+            // 下载文件
+            fm.download(remote_path, &local_path).await?;
+            files_done += 1;
+            bytes_done += size;
+
+            // 发送进度
+            let file_name = remote_path
+                .rsplit('/')
+                .next()
+                .unwrap_or(remote_path)
+                .to_string();
+            let _ = self
+                .event_tx
+                .send(SessionEvent::TransferProgress {
+                    session_id: self.session_id.clone(),
+                    transfer_id: transfer_id.clone(),
+                    file_name,
+                    files_done,
+                    files_total,
+                    bytes_done,
+                    bytes_total,
+                })
+                .await;
+        }
+
+        Ok(())
+    }
+
+    /// 递归上传本地目录到远程
+    pub async fn upload_dir(
+        &self,
+        local_dir: &Path,
+        remote_dir: &str,
+        transfer_id: Option<String>,
+    ) -> Result<()> {
+        let fm = &self.fm;
+
+        // 收集所有本地文件
+        let mut file_list: Vec<(std::path::PathBuf, u64)> = Vec::new();
+        let mut dirs_to_scan = vec![local_dir.to_path_buf()];
+        while let Some(dir) = dirs_to_scan.pop() {
+            let mut read_dir = tokio::fs::read_dir(&dir)
+                .await
+                .map_err(|e| XkError::Io(format!("read local dir: {e}")))?;
+            while let Ok(Some(entry)) = read_dir.next_entry().await {
+                let ft = entry
+                    .file_type()
+                    .await
+                    .map_err(|e| XkError::Io(e.to_string()))?;
+                if ft.is_dir() {
+                    dirs_to_scan.push(entry.path());
+                } else {
+                    let meta = entry
+                        .metadata()
+                        .await
+                        .map_err(|e| XkError::Io(e.to_string()))?;
+                    file_list.push((entry.path(), meta.len()));
+                }
+            }
+        }
+
+        let files_total = file_list.len();
+        let bytes_total: u64 = file_list.iter().map(|(_, s)| *s).sum();
+        let mut files_done = 0usize;
+        let mut bytes_done = 0u64;
+
+        // 创建远程根目录
+        let _ = fm.mkdir(remote_dir).await;
+
+        let local_prefix = local_dir.to_string_lossy();
+
+        for (local_path, size) in &file_list {
+            let local_str = local_path.to_string_lossy();
+            let rel = local_str
+                .strip_prefix(local_prefix.as_ref())
+                .unwrap_or(&local_str);
+            let rel_unix = rel.replace('\\', "/");
+            let remote_path = if remote_dir.ends_with('/') {
+                format!("{}{}", remote_dir.trim_end_matches('/'), rel_unix)
+            } else {
+                format!("{}{}", remote_dir, rel_unix)
+            };
+
+            // 创建远程父目录
+            if let Some(parent) = remote_path.rsplit_once('/') {
+                let _ = fm.mkdir(parent.0).await;
+            }
+
+            // 上传文件
+            fm.upload(local_path, &remote_path).await?;
+            files_done += 1;
+            bytes_done += size;
+
+            // 发送进度
+            let file_name = local_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let _ = self
+                .event_tx
+                .send(SessionEvent::TransferProgress {
+                    session_id: self.session_id.clone(),
+                    transfer_id: transfer_id.clone(),
+                    file_name,
+                    files_done,
+                    files_total,
+                    bytes_done,
+                    bytes_total,
+                })
+                .await;
+        }
+
+        Ok(())
     }
 }

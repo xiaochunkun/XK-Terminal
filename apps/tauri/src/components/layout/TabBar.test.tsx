@@ -86,6 +86,8 @@ vi.mock('../../stores/connectionStore', () => ({
 vi.mock('../../lib/sessionActions', () => ({
   closeSession: vi.fn(() => Promise.resolve(true)),
   reconnectSession: vi.fn(() => Promise.resolve(true)),
+  markSessionDisconnectIntent: vi.fn(() => true),
+  openConnectionSession: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('../../lib/clipboard', () => ({

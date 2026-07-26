@@ -134,6 +134,54 @@ mod tests {
         assert_eq!(reason, "channel write failed | connection reset by peer");
     }
 
+    #[test]
+    fn test_append_capped_accumulates_below_limit() {
+        use crate::session::append_capped;
+
+        let mut buf = Vec::new();
+        let mut truncated = false;
+
+        append_capped(&mut buf, b"hello ", &mut truncated);
+        append_capped(&mut buf, b"world", &mut truncated);
+
+        assert_eq!(buf, b"hello world");
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn test_append_capped_stops_at_limit() {
+        use crate::session::{append_capped, EXEC_OUTPUT_LIMIT};
+
+        let mut buf = Vec::new();
+        let mut truncated = false;
+
+        // 单块就超过上限：只保留到上限并置位截断标记
+        append_capped(&mut buf, &vec![b'x'; EXEC_OUTPUT_LIMIT + 4096], &mut truncated);
+
+        assert_eq!(buf.len(), EXEC_OUTPUT_LIMIT);
+        assert!(truncated);
+    }
+
+    #[test]
+    fn test_append_capped_ignores_data_after_truncation() {
+        use crate::session::{append_capped, EXEC_OUTPUT_LIMIT};
+
+        let mut buf = Vec::new();
+        let mut truncated = false;
+
+        // 分多块累积到超限，之后的数据必须全部丢弃且长度不再增长
+        append_capped(&mut buf, &vec![b'a'; EXEC_OUTPUT_LIMIT - 1], &mut truncated);
+        assert!(!truncated);
+
+        append_capped(&mut buf, b"bb", &mut truncated);
+        assert_eq!(buf.len(), EXEC_OUTPUT_LIMIT);
+        assert!(truncated);
+
+        append_capped(&mut buf, &vec![b'c'; 8192], &mut truncated);
+        assert_eq!(buf.len(), EXEC_OUTPUT_LIMIT);
+        assert!(!buf.contains(&b'c'));
+    }
+
     /// 集成测试：SSH 密码认证连接（需要可访问的 SSH 服务器）
     #[tokio::test]
     #[ignore]

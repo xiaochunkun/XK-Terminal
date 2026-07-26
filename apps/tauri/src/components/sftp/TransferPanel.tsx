@@ -284,9 +284,13 @@ export default function TransferPanel({ sessionId }: TransferPanelProps) {
       const list = useTransferStore.getState().transfers[sessionId] ?? [];
       if (payload.session_id !== sessionId) return;
 
-      // 匹配逻辑：单文件按文件名匹配，目录传输按 filesTotal > 1 匹配
+      // 匹配逻辑：优先按 transfer_id 精确匹配；
+      // 无 transfer_id 的旧事件回退到文件名/目录任务启发式
       const isRunning = (t: TransferItem) => t.status === 'active' || t.status === 'paused';
       const match =
+        (payload.transfer_id
+          ? list.find((t) => t.id === payload.transfer_id)
+          : null) ??
         (payload.files_total === 1
           ? list.find((t) => isRunning(t) && t.fileName === payload.file_name)
           : null) ??

@@ -306,63 +306,77 @@ async fn handle_socks5(
     tunnel_id: &str,
 ) -> Result<()> {
     // ── 1. 版本协商 ──
-    let mut buf = [0u8; 258];
-    let n = stream.read(&mut buf).await.map_err(|e| {
+    // TCP 是字节流，客户端可能分包发送，必须按协议长度字段用 read_exact 分段读取
+    let mut head = [0u8; 2];
+    stream.read_exact(&mut head).await.map_err(|e| {
         XkError::Other(format!("SOCKS5 read greeting: {e}"))
     })?;
-    if n < 2 || buf[0] != 0x05 {
+    if head[0] != 0x05 {
         return Err(XkError::Other("invalid SOCKS5 greeting".into()));
     }
+    let nmethods = head[1] as usize;
+    let mut methods = [0u8; 255];
+    stream.read_exact(&mut methods[..nmethods]).await.map_err(|e| {
+        XkError::Other(format!("SOCKS5 read auth methods: {e}"))
+    })?;
     // 回复：无认证
     stream.write_all(&[0x05, 0x00]).await.map_err(|e| {
         XkError::Other(format!("SOCKS5 write auth reply: {e}"))
     })?;
 
-    // ── 2. 解析 CONNECT 请求 ──
-    let n = stream.read(&mut buf).await.map_err(|e| {
+    // ── 2. 解析 CONNECT 请求（VER CMD RSV ATYP）──
+    let mut req_head = [0u8; 4];
+    stream.read_exact(&mut req_head).await.map_err(|e| {
         XkError::Other(format!("SOCKS5 read request: {e}"))
     })?;
-    if n < 7 || buf[0] != 0x05 || buf[1] != 0x01 {
+    if req_head[0] != 0x05 || req_head[1] != 0x01 {
         return Err(XkError::Other("unsupported SOCKS5 command (only CONNECT)".into()));
     }
 
-    let atyp = buf[3];
-    let (target_host, target_port, _consumed) = match atyp {
+    let atyp = req_head[3];
+    let (target_host, target_port) = match atyp {
         0x01 => {
-            // IPv4
-            if n < 10 {
-                return Err(XkError::Other("SOCKS5 IPv4 request too short".into()));
-            }
-            let host = format!("{}.{}.{}.{}", buf[4], buf[5], buf[6], buf[7]);
-            let port = u16::from_be_bytes([buf[8], buf[9]]);
-            (host, port, 10)
+            // IPv4 (4 字节地址 + 2 字节端口)
+            let mut addr = [0u8; 6];
+            stream.read_exact(&mut addr).await.map_err(|e| {
+                XkError::Other(format!("SOCKS5 read IPv4 addr: {e}"))
+            })?;
+            let host = format!("{}.{}.{}.{}", addr[0], addr[1], addr[2], addr[3]);
+            let port = u16::from_be_bytes([addr[4], addr[5]]);
+            (host, port)
         }
         0x03 => {
-            // Domain name
-            let domain_len = buf[4] as usize;
-            if n < 5 + domain_len + 2 {
-                return Err(XkError::Other("SOCKS5 domain request too short".into()));
-            }
-            let host = String::from_utf8_lossy(&buf[5..5 + domain_len]).to_string();
-            let port = u16::from_be_bytes([buf[5 + domain_len], buf[6 + domain_len]]);
-            (host, port, 7 + domain_len)
+            // Domain name (1 字节长度 + 域名 + 2 字节端口)
+            let mut len_buf = [0u8; 1];
+            stream.read_exact(&mut len_buf).await.map_err(|e| {
+                XkError::Other(format!("SOCKS5 read domain len: {e}"))
+            })?;
+            let domain_len = len_buf[0] as usize;
+            let mut domain = vec![0u8; domain_len + 2];
+            stream.read_exact(&mut domain).await.map_err(|e| {
+                XkError::Other(format!("SOCKS5 read domain: {e}"))
+            })?;
+            let host = String::from_utf8_lossy(&domain[..domain_len]).to_string();
+            let port = u16::from_be_bytes([domain[domain_len], domain[domain_len + 1]]);
+            (host, port)
         }
         0x04 => {
-            // IPv6
-            if n < 22 {
-                return Err(XkError::Other("SOCKS5 IPv6 request too short".into()));
-            }
+            // IPv6 (16 字节地址 + 2 字节端口)
+            let mut addr = [0u8; 18];
+            stream.read_exact(&mut addr).await.map_err(|e| {
+                XkError::Other(format!("SOCKS5 read IPv6 addr: {e}"))
+            })?;
             let mut segments = [0u16; 8];
             for i in 0..8 {
-                segments[i] = u16::from_be_bytes([buf[4 + i * 2], buf[5 + i * 2]]);
+                segments[i] = u16::from_be_bytes([addr[i * 2], addr[i * 2 + 1]]);
             }
             let host = format!(
                 "{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}",
                 segments[0], segments[1], segments[2], segments[3],
                 segments[4], segments[5], segments[6], segments[7]
             );
-            let port = u16::from_be_bytes([buf[20], buf[21]]);
-            (host, port, 22)
+            let port = u16::from_be_bytes([addr[16], addr[17]]);
+            (host, port)
         }
         _ => {
             return Err(XkError::Other(format!("unsupported SOCKS5 ATYP: {atyp}")));
@@ -400,11 +414,16 @@ async fn handle_socks5(
 
 // ── 辅助：获取 SSH 客户端引用 ──
 
-/// 根据 TunnelTransport 获取（或创建）SSH 客户端引用
+/// 根据 TunnelTransport 获取（或创建）SSH 客户端引用。
+/// known_hosts_path / host_key_pending 透传给底层连接，
+/// 使隧道与终端会话执行同样的主机密钥校验（防中间人）。
 pub async fn resolve_ssh_ref(
     transport: &TunnelTransport,
     storage: &xk_storage::StorageService,
     secrets: &dyn xk_storage::SecretStore,
+    event_tx: Option<tokio::sync::mpsc::Sender<xk_protocol::SessionEvent>>,
+    known_hosts_path: Option<std::path::PathBuf>,
+    host_key_pending: Option<xk_ssh::HostKeyPendingMap>,
 ) -> Result<SshClientRef> {
     match transport {
         TunnelTransport::ExistingConnection { connection_id } => {
@@ -429,7 +448,8 @@ pub async fn resolve_ssh_ref(
             resolve_tunnel_jump_host_auth(&mut config, secrets)?;
 
             let label = format!("tunnel-existing-{connection_id}");
-            SshSession::connect_handle_only(&config, &label, None, None).await
+            SshSession::connect_handle_only(&config, &label, event_tx, known_hosts_path, host_key_pending)
+                .await
         }
         TunnelTransport::Standalone {
             host,
@@ -462,7 +482,8 @@ pub async fn resolve_ssh_ref(
             resolve_tunnel_jump_host_auth(&mut config, secrets)?;
 
             let label = format!("tunnel-standalone-{host}:{port}");
-            SshSession::connect_handle_only(&config, &label, None, None).await
+            SshSession::connect_handle_only(&config, &label, event_tx, known_hosts_path, host_key_pending)
+                .await
         }
     }
 }

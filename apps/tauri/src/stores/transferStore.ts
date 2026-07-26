@@ -101,8 +101,10 @@ export const useTransferStore = create<TransferStore>((set) => ({
   },
 
   clearAll: (sessionId) => {
-    set((s) => ({
-      transfers: { ...s.transfers, [sessionId]: [] },
-    }));
+    set((s) => {
+      if (!(sessionId in s.transfers)) return s;
+      const { [sessionId]: _, ...rest } = s.transfers;
+      return { transfers: rest };
+    });
   },
 }));

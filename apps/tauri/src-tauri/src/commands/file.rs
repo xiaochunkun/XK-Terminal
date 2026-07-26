@@ -85,9 +85,14 @@ pub async fn file_upload(
         map.insert(transfer_id.clone(), control.clone());
     }
     let local = PathBuf::from(&local_path);
-    let mgr = state.lock().await;
-    let result = mgr
-        .file_upload(&id, &local, &remote_path, control)
+    // 短暂持锁提取传输上下文，传输过程不占用 SessionManager 锁，
+    // 避免大文件传输阻塞键盘输入等其他命令
+    let ctx = {
+        let mgr = state.lock().await;
+        mgr.transfer_ctx(&id).map_err(|e| e.to_string())?
+    };
+    let result = ctx
+        .upload(&local, &remote_path, control, Some(transfer_id.clone()))
         .await
         .map_err(|e| e.to_string());
     // 清理控制句柄
@@ -153,9 +158,13 @@ pub async fn file_download(
         map.insert(transfer_id.clone(), control.clone());
     }
     let local = PathBuf::from(&local_path);
-    let mgr = state.lock().await;
-    let result = mgr
-        .file_download(&id, &remote_path, &local, control)
+    // 短暂持锁提取传输上下文，传输过程不占用 SessionManager 锁
+    let ctx = {
+        let mgr = state.lock().await;
+        mgr.transfer_ctx(&id).map_err(|e| e.to_string())?
+    };
+    let result = ctx
+        .download(&remote_path, &local, control, Some(transfer_id.clone()))
         .await
         .map_err(|e| e.to_string());
     // 清理控制句柄
@@ -212,10 +221,15 @@ pub async fn file_download_dir(
     id: SessionId,
     remote_dir: String,
     local_dir: String,
+    transfer_id: Option<String>,
 ) -> Result<(), String> {
     let local = PathBuf::from(&local_dir);
-    let mgr = state.lock().await;
-    mgr.file_download_dir(&id, &remote_dir, &local)
+    // 短暂持锁提取传输上下文，传输过程不占用 SessionManager 锁
+    let ctx = {
+        let mgr = state.lock().await;
+        mgr.transfer_ctx(&id).map_err(|e| e.to_string())?
+    };
+    ctx.download_dir(&remote_dir, &local, transfer_id)
         .await
         .map_err(|e| e.to_string())
 }
@@ -227,10 +241,15 @@ pub async fn file_upload_dir(
     id: SessionId,
     local_dir: String,
     remote_dir: String,
+    transfer_id: Option<String>,
 ) -> Result<(), String> {
     let local = PathBuf::from(&local_dir);
-    let mgr = state.lock().await;
-    mgr.file_upload_dir(&id, &local, &remote_dir)
+    // 短暂持锁提取传输上下文，传输过程不占用 SessionManager 锁
+    let ctx = {
+        let mgr = state.lock().await;
+        mgr.transfer_ctx(&id).map_err(|e| e.to_string())?
+    };
+    ctx.upload_dir(&local, &remote_dir, transfer_id)
         .await
         .map_err(|e| e.to_string())
 }

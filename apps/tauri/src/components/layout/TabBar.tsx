@@ -1,10 +1,15 @@
-import { useState, useCallback, useRef, useMemo } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useToastStore } from '../../stores/toastStore';
 import { useUiStore } from '../../stores/uiStore';
 import { useSettingsStore } from '../../stores/settingsStore';
-import { closeSession, reconnectSession } from '../../lib/sessionActions';
+import {
+  closeSession,
+  markSessionDisconnectIntent,
+  openConnectionSession,
+  reconnectSession,
+} from '../../lib/sessionActions';
 import { writeClipboardText } from '../../lib/clipboard';
 import {
   IconClose,
@@ -74,6 +79,11 @@ export default function TabBar() {
 
   const handleCloseOthers = useCallback(
     (keepId: string) => {
+      // 先标记断开意图（取消待执行的重连定时器），再从 store 移除
+      const { tabOrder: order } = useSessionStore.getState();
+      for (const id of order) {
+        if (id !== keepId) markSessionDisconnectIntent(id);
+      }
       const closed = closeOtherSessions(keepId);
       for (const id of closed) {
         void closeSession(id);
@@ -84,6 +94,12 @@ export default function TabBar() {
 
   const handleCloseRight = useCallback(
     (fromId: string) => {
+      const { tabOrder: order } = useSessionStore.getState();
+      const idx = order.indexOf(fromId);
+      const rightIds = idx === -1 ? [] : order.slice(idx + 1);
+      for (const id of rightIds) {
+        markSessionDisconnectIntent(id);
+      }
       const closed = closeRightSessions(fromId);
       for (const id of closed) {
         void closeSession(id);
@@ -144,12 +160,9 @@ export default function TabBar() {
     setDragOverIdx(null);
   }, []);
 
-  const orderedTabs = useMemo(() => {
-    const pinnedSet = new Set(pinnedSessionIds);
-    const pinned = tabOrder.filter((id) => pinnedSet.has(id));
-    const unpinned = tabOrder.filter((id) => !pinnedSet.has(id));
-    return [...pinned, ...unpinned];
-  }, [pinnedSessionIds, tabOrder]);
+  // 固定标签由 togglePinSession 直接维护在 tabOrder 前部，
+  // 显示顺序与存储顺序一致，拖拽/关闭右侧的下标才不会错位
+  const orderedTabs = tabOrder;
 
   const visibleTabs = orderedTabs.slice(0, MAX_VISIBLE_TABS);
   const overflowTabs = orderedTabs.slice(MAX_VISIBLE_TABS);
@@ -182,9 +195,12 @@ export default function TabBar() {
         const hasRight = idx < orderedTabs.length - 1;
         const hasOthers = orderedTabs.length > 1;
         const isPinned = pinnedSessionIds.includes(ctxMenu.id);
-        const hostText = info?.connectionId
-          ? connections.find((item) => item.id === info.connectionId)?.host ?? null
+        const connConfig = info?.connectionId
+          ? connections.find((item) => item.id === info.connectionId) ?? null
           : null;
+        const hostText = connConfig?.host ?? null;
+        const canDuplicate =
+          !!connConfig && ['ssh', 'telnet', 'ftp', 'local'].includes(info?.protocol ?? '');
         const canReconnect =
           !!info &&
           !!info.connectionId &&
@@ -210,6 +226,17 @@ export default function TabBar() {
             separator: false,
           },
           { label: '', onClick: () => {}, separator: true },
+          ...(canDuplicate
+            ? [
+                {
+                  label: '复制标签页（再开一个）',
+                  icon: IconCopy,
+                  onClick: () => {
+                    if (connConfig) void openConnectionSession(connConfig);
+                  },
+                },
+              ]
+            : []),
           {
             label: isPinned ? '取消固定标签' : '固定标签',
             icon: IconPin,

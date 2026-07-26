@@ -37,7 +37,7 @@ function buildReconnectedSessionInfo(nextSessionId: string, conn: ConnectionConf
   const resetMeta = resetReconnectMeta(latestInfo);
   return {
     id: nextSessionId,
-    name: conn.name,
+    name: latestInfo.name || conn.name,
     protocol: conn.protocol,
     connectionId: conn.id,
     viewMode: getViewMode(conn.protocol),
@@ -127,7 +127,12 @@ export async function reconnectSession(sessionId: string) {
     }
 
     const latest = useSessionStore.getState();
-    const latestInfo = latest.sessions[sessionId] ?? info;
+    const latestInfo = latest.sessions[sessionId];
+    // 等待期间用户已关闭该标签：不复活标签，断开刚建立的连接
+    if (!latestInfo) {
+      await api.sessionDisconnect(nextSessionId).catch(() => {});
+      return false;
+    }
     const targetIndex = latest.tabOrder.indexOf(sessionId);
     latest.removeSession(sessionId);
     latest.addSession(nextSessionId, buildReconnectedSessionInfo(nextSessionId, conn, latestInfo));
@@ -138,8 +143,12 @@ export async function reconnectSession(sessionId: string) {
     await updateConnection({ ...conn, updated_at: Date.now() }).catch(() => {});
     return true;
   } catch (err) {
-    useSessionStore.getState().updateSession(sessionId, { state: 'error', disconnectReason: 'remote' });
-    showToast({ type: 'error', message: `重新连接失败: ${err}` });
+    // 连接失败：继续按退避排程下一次重连，直到达到最大次数
+    useSessionStore.getState().updateSession(sessionId, { state: 'disconnected', disconnectReason: 'remote' });
+    if (!scheduleSessionReconnect(sessionId)) {
+      useSessionStore.getState().updateSession(sessionId, { state: 'error' });
+      showToast({ type: 'error', message: `重新连接失败: ${err}` });
+    }
     return false;
   }
 }
@@ -230,19 +239,16 @@ export async function openConnectionSession(conn: ConnectionConfig) {
     return;
   }
 
-  const existingSession = Object.values(sessionStore.sessions).find(
-    (session) => session.connectionId === conn.id && ['connecting', 'connected', 'reconnecting'].includes(session.state),
-  );
-  if (existingSession) {
-    sessionStore.setActiveSession(existingSession.id);
-    return;
-  }
-
   const viewMode = getViewMode(conn.protocol);
+  // 同一连接多开时，标签名追加序号便于区分
+  const dupCount = Object.values(sessionStore.sessions).filter(
+    (session) => session.connectionId === conn.id,
+  ).length;
+  const sessionName = dupCount > 0 ? `${conn.name} (${dupCount + 1})` : conn.name;
   const tempId = crypto.randomUUID();
   sessionStore.addSession(tempId, {
     id: tempId,
-    name: conn.name,
+    name: sessionName,
     protocol: conn.protocol,
     state: 'connecting',
     connectionId: conn.id,
@@ -263,7 +269,7 @@ export async function openConnectionSession(conn: ConnectionConfig) {
     sessionStore.removeSession(tempId);
     sessionStore.addSession(sessionId, {
       id: sessionId,
-      name: conn.name,
+      name: sessionName,
       protocol: conn.protocol,
       state: 'connected',
       connectionId: conn.id,

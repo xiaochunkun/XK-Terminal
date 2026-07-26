@@ -173,6 +173,8 @@ export interface AppSettings {
   never_ask_shortcut: boolean;
   font_size: number;
   terminal_font_size: number;
+  ai_debug_log_enabled: boolean;
+  ai_debug_log_max_kb: number;
   ai_tool_max_rounds: number;
   ai_tool_permission_mode: 'ask' | 'allow_all' | 'deny_all';
   ai_tool_approval_denylist: string[];
@@ -338,16 +340,16 @@ export const api = {
     invoke<void>('file_write', { id, path, content }),
 
   /** 递归下载远程目录到本地 */
-  fileDownloadDir: (id: SessionId, remoteDir: string, localDir: string) =>
-    invoke<void>('file_download_dir', { id, remoteDir, localDir }),
+  fileDownloadDir: (id: SessionId, remoteDir: string, localDir: string, transferId?: string) =>
+    invoke<void>('file_download_dir', { id, remoteDir, localDir, transferId }),
 
   /** 修改远程文件权限 */
   fileChmod: (id: SessionId, path: string, mode: number) =>
     invoke<void>('file_chmod', { id, path, mode }),
 
   /** 递归上传本地目录到远程 */
-  fileUploadDir: (id: SessionId, localDir: string, remoteDir: string) =>
-    invoke<void>('file_upload_dir', { id, localDir, remoteDir }),
+  fileUploadDir: (id: SessionId, localDir: string, remoteDir: string, transferId?: string) =>
+    invoke<void>('file_upload_dir', { id, localDir, remoteDir, transferId }),
 
   /** 跨服务器传输文件 */
   fileTransfer: (srcId: SessionId, dstId: SessionId, srcPath: string, dstDir: string) =>
@@ -356,12 +358,22 @@ export const api = {
   // ── AI ──
 
   /** AI 对话（调用 OpenAI 兼容 API） */
-  aiChat: (config: AiConfig, apiKey: string, messages: ChatMessage[], useTools: boolean) =>
-    invoke<AiChatResponse>('ai_chat', { config, apiKey, messages, useTools }),
+  aiChat: (
+    config: AiConfig,
+    apiKey: string,
+    messages: ChatMessage[],
+    useTools: boolean,
+    conversationId?: string,
+  ) => invoke<AiChatResponse>('ai_chat', { config, apiKey, messages, useTools, conversationId }),
 
   /** 在 SSH 会话上执行命令并返回结果 */
-  sessionExec: (id: SessionId, command: string) =>
-    invoke<ExecResult>('session_exec', { id, command }),
+  sessionExec: (
+    id: SessionId,
+    command: string,
+    conversationId?: string,
+    round?: number,
+    toolCallId?: string,
+  ) => invoke<ExecResult>('session_exec', { id, command, conversationId, round, toolCallId }),
 
   // ── Telnet ──
 
@@ -484,6 +496,8 @@ export function onSessionClosed(
  */
 export interface TransferProgressPayload {
   session_id: string;
+  /** 发起传输时生成的任务 ID（旧事件可能为 null） */
+  transfer_id: string | null;
   file_name: string;
   files_done: number;
   files_total: number;

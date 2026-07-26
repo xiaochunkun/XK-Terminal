@@ -246,6 +246,12 @@ pub struct AppSettings {
     /// 终端专用字体大小（px），默认 14，仅影响 xterm 终端区域
     #[serde(default = "default_terminal_font_size")]
     pub terminal_font_size: u16,
+    /// 是否启用独立 AI 调试日志
+    #[serde(default = "default_ai_debug_log_enabled")]
+    pub ai_debug_log_enabled: bool,
+    /// 独立 AI 调试日志单文件最大大小（KB）
+    #[serde(default = "default_ai_debug_log_max_kb")]
+    pub ai_debug_log_max_kb: u32,
     /// AI 工具调用最大轮次，默认 12
     #[serde(default = "default_ai_tool_max_rounds")]
     pub ai_tool_max_rounds: u16,
@@ -260,6 +266,7 @@ pub struct AppSettings {
     pub shortcut_overrides: HashMap<String, Option<String>>,
 }
 
+
 fn default_font_size() -> u16 {
     14
 }
@@ -268,9 +275,18 @@ fn default_terminal_font_size() -> u16 {
     14
 }
 
+fn default_ai_debug_log_enabled() -> bool {
+    true
+}
+
+fn default_ai_debug_log_max_kb() -> u32 {
+    64
+}
+
 fn default_ai_tool_max_rounds() -> u16 {
     12
 }
+
 
 fn default_ai_tool_permission_mode() -> String {
     "ask".into()
@@ -310,8 +326,11 @@ impl Default for AppSettings {
             never_ask_shortcut: false,
             font_size: default_font_size(),
             terminal_font_size: default_terminal_font_size(),
+            ai_debug_log_enabled: default_ai_debug_log_enabled(),
+            ai_debug_log_max_kb: default_ai_debug_log_max_kb(),
             ai_tool_max_rounds: default_ai_tool_max_rounds(),
             ai_tool_permission_mode: default_ai_tool_permission_mode(),
+
             ai_tool_approval_denylist: default_ai_tool_approval_denylist(),
             shortcut_overrides: default_shortcut_overrides(),
         }

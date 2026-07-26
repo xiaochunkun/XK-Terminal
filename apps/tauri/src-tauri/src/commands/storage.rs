@@ -4,9 +4,12 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
+use tokio::sync::Mutex;
 
+use xk_core::SessionManager;
 use xk_protocol::{AppSettings, ConnectionConfig, Group, PortForwardRule};
 use xk_storage::{SecretStore, StorageService};
+
 
 /// 导出数据结构
 #[derive(Serialize, Deserialize)]
@@ -96,10 +99,14 @@ pub async fn get_settings(
 #[tauri::command]
 pub async fn save_settings(
     storage: State<'_, Arc<StorageService>>,
+    manager: State<'_, Arc<Mutex<SessionManager>>>,
     settings: AppSettings,
 ) -> Result<(), String> {
-    storage.save_settings(settings).map_err(|e| e.to_string())
+    storage.save_settings(settings).map_err(|e| e.to_string())?;
+    manager.lock().await.reload_ai_service();
+    Ok(())
 }
+
 
 // ── 导入/导出 ──
 

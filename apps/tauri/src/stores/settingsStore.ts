@@ -20,6 +20,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   never_ask_shortcut: false,
   font_size: 14,
   terminal_font_size: 14,
+  ai_debug_log_enabled: true,
+  ai_debug_log_max_kb: 64,
   ai_tool_max_rounds: 12,
   ai_tool_permission_mode: 'ask',
   ai_tool_approval_denylist: DEFAULT_AI_TOOL_APPROVAL_DENYLIST,
@@ -64,6 +66,8 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
           ...raw,
           ai: { ...DEFAULT_AI_CONFIG, ...raw.ai },
           shortcut_overrides: raw.shortcut_overrides ?? {},
+          ai_debug_log_enabled: raw.ai_debug_log_enabled ?? DEFAULT_SETTINGS.ai_debug_log_enabled,
+          ai_debug_log_max_kb: raw.ai_debug_log_max_kb ?? DEFAULT_SETTINGS.ai_debug_log_max_kb,
           ai_tool_approval_denylist: raw.ai_tool_approval_denylist ?? DEFAULT_AI_TOOL_APPROVAL_DENYLIST,
         };
         set({ settings: merged });

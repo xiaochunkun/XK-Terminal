@@ -1,0 +1,2 @@
+src/components/connection/ConnectionList.tsx(37,7): error TS6133: 'groupToggleButtonClass' is declared but its value is never read.
+src/components/connection/ConnectionList.tsx(254,38): error TS2550: Property 'at' does not exist on type 'HTMLElement[]'. Do you need to change your target library? Try changing the 'lib' compiler option to 'es2022' or later.

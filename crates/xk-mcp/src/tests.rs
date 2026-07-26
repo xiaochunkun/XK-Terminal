@@ -115,7 +115,7 @@ mod state_tests {
     use tokio::sync::mpsc;
     use xk_protocol::{SessionCommand, SessionState};
 
-    use crate::state::{new_mcp_state, McpStateInner, SessionMeta, BUFFER_CAPACITY};
+    use crate::state::{new_mcp_state, SessionMeta, BUFFER_CAPACITY};
 
     fn make_session_meta(name: &str) -> SessionMeta {
         let (tx, _rx) = mpsc::channel::<SessionCommand>(1);

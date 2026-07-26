@@ -162,8 +162,12 @@ mod tests {
             },
             never_ask_shortcut: true,
             font_size: 14,
+            terminal_font_size: 14,
+            ai_debug_log_enabled: true,
+            ai_debug_log_max_kb: 128,
             ai_tool_max_rounds: 18,
             ai_tool_permission_mode: "allow_all".into(),
+
             ai_tool_approval_denylist: vec!["rm *".into(), "curl *".into()],
             shortcut_overrides: HashMap::from([
                 ("open_settings".into(), Some("Ctrl+,".into())),
@@ -176,7 +180,11 @@ mod tests {
         assert_eq!(loaded.ai.endpoint, "https://custom.api");
         assert!(loaded.never_ask_shortcut);
         assert_eq!(loaded.font_size, 14);
+        assert_eq!(loaded.terminal_font_size, 14);
+        assert!(loaded.ai_debug_log_enabled);
+        assert_eq!(loaded.ai_debug_log_max_kb, 128);
         assert_eq!(loaded.ai_tool_max_rounds, 18);
+
         assert_eq!(loaded.ai_tool_permission_mode, "allow_all");
         assert_eq!(loaded.ai_tool_approval_denylist.len(), 2);
         assert_eq!(

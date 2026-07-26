@@ -6,7 +6,10 @@ use serde::Serialize;
 use tauri::State;
 use tokio::sync::Mutex;
 
-use xk_core::{SessionManager, SnapshotSection, SystemMetrics};
+use xk_core::manager::snapshot_capture_via;
+use xk_core::{exec_via_channel, SessionManager, SnapshotSection, SystemMetrics};
+use xk_core::xk_monitor;
+use xk_protocol::XkError;
 
 // ── Monitor ──
 
@@ -76,8 +79,16 @@ pub async fn monitor_collect(
     state: State<'_, Arc<Mutex<SessionManager>>>,
     id: String,
 ) -> Result<MetricsPayload, String> {
-    let mgr = state.lock().await;
-    let metrics = mgr.monitor_collect(&id).await.map_err(|e| e.to_string())?;
+    // 短暂持锁取出命令通道，采集在锁外执行，避免阻塞键盘输入
+    let cmd_tx = {
+        let mgr = state.lock().await;
+        mgr.exec_channel(&id).map_err(|e| e.to_string())?
+    };
+    let exec_result = exec_via_channel(cmd_tx, xk_monitor::collect_command())
+        .await
+        .map_err(|e| e.to_string())?;
+    let metrics = xk_monitor::parse_metrics(&exec_result.stdout)
+        .ok_or_else(|| XkError::Other("failed to parse monitor metrics".into()).to_string())?;
     Ok(MetricsPayload::from(metrics))
 }
 
@@ -99,8 +110,34 @@ pub async fn batch_exec(
     ids: Vec<String>,
     command: String,
 ) -> Result<Vec<BatchExecResult>, String> {
-    let mgr = state.lock().await;
-    let results = mgr.batch_exec(&ids, &command).await;
+    // 短暂持锁取出所有会话通道，批量执行在锁外并发进行
+    let channels: Vec<(String, Result<_, String>)> = {
+        let mgr = state.lock().await;
+        ids.iter()
+            .map(|id| (id.clone(), mgr.exec_channel(id).map_err(|e| e.to_string())))
+            .collect()
+    };
+    let mut set = tokio::task::JoinSet::new();
+    let mut slots: Vec<Option<(String, Result<xk_protocol::ExecResult, String>)>> =
+        channels.iter().map(|_| None).collect();
+    for (idx, (id, channel)) in channels.into_iter().enumerate() {
+        match channel {
+            Ok(cmd_tx) => {
+                let cmd = command.clone();
+                set.spawn(async move {
+                    (idx, id, exec_via_channel(cmd_tx, &cmd).await.map_err(|e| e.to_string()))
+                });
+            }
+            Err(e) => slots[idx] = Some((id, Err(e))),
+        }
+    }
+    while let Some(joined) = set.join_next().await {
+        if let Ok((idx, id, result)) = joined {
+            slots[idx] = Some((id, result));
+        }
+    }
+    let results: Vec<(String, Result<xk_protocol::ExecResult, String>)> =
+        slots.into_iter().flatten().collect();
     Ok(results
         .into_iter()
         .map(|(id, result)| match result {
@@ -148,7 +185,11 @@ pub async fn snapshot_capture(
     state: State<'_, Arc<Mutex<SessionManager>>>,
     id: String,
 ) -> Result<Vec<SnapshotSectionPayload>, String> {
-    let mgr = state.lock().await;
-    let sections = mgr.snapshot_capture(&id).await.map_err(|e| e.to_string())?;
+    // 短暂持锁取出命令通道，10 项采集在锁外串行执行
+    let cmd_tx = {
+        let mgr = state.lock().await;
+        mgr.exec_channel(&id).map_err(|e| e.to_string())?
+    };
+    let sections = snapshot_capture_via(cmd_tx).await.map_err(|e| e.to_string())?;
     Ok(sections.into_iter().map(SnapshotSectionPayload::from).collect())
 }

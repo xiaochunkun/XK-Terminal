@@ -34,7 +34,14 @@ pub fn launch_rdp(config: &ConnectionConfig) -> Result<()> {
     ]);
 
     let content = lines.join("\r\n");
-    let tmp_file = std::env::temp_dir().join(format!("xk-rdp-{}.rdp", config.id));
+    // id 来自前端传入，只保留字母数字与连字符，防止构造出目录穿越的文件名
+    let safe_id: String = config
+        .id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    let file_id = if safe_id.is_empty() { "session".into() } else { safe_id };
+    let tmp_file = std::env::temp_dir().join(format!("xk-rdp-{file_id}.rdp"));
 
     fs::write(&tmp_file, &content).map_err(|e| {
         XkError::Other(format!("failed to write .rdp file: {e}"))
@@ -46,6 +53,12 @@ pub fn launch_rdp(config: &ConnectionConfig) -> Result<()> {
         .arg(&tmp_file)
         .spawn()
         .map_err(|e| XkError::Other(format!("failed to launch mstsc.exe: {e}")))?;
+
+    // .rdp 文件含内网主机与用户名，mstsc 读取后延迟删除，避免临时目录堆积泄漏
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        let _ = fs::remove_file(&tmp_file);
+    });
 
     Ok(())
 }

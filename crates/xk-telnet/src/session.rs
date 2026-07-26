@@ -3,9 +3,12 @@
 //! 连接到远程 Telnet 服务器，通过 SessionCommand/SessionEvent 体系与 UI 通信。
 //! 支持自动登录检测（login:/password: 提示符）。
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{timeout, Duration};
 use tracing::{debug, error, info};
 
@@ -70,6 +73,13 @@ impl TelnetSession {
         // 内部通道：read_loop 检测到登录提示 → write_loop 发送凭据
         let (auto_tx, auto_rx) = mpsc::channel::<Vec<u8>>(8);
 
+        // 关闭信号：write_loop 退出时通知 read_loop 一起退出。
+        // TCP 半关闭不会让读半边解除阻塞，缺这个信号 read_loop 会永久挂在 read() 上。
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+
+        // 关闭事件门控：读写两个 task 都可能先结束，保证 Closed 只上报一次
+        let close_gate = Arc::new(AtomicBool::new(false));
+
         // 提取自动登录凭据
         let auto_login = AutoLoginCredentials::from_config(config);
 
@@ -80,6 +90,8 @@ impl TelnetSession {
             event_tx.clone(),
             auto_login,
             auto_tx,
+            shutdown_rx,
+            close_gate.clone(),
         ));
 
         // 启动写入 task
@@ -89,6 +101,8 @@ impl TelnetSession {
             cmd_rx,
             auto_rx,
             event_tx,
+            shutdown_tx,
+            close_gate,
         ));
 
         Ok(cmd_tx)
@@ -102,17 +116,27 @@ impl TelnetSession {
         event_tx: mpsc::Sender<SessionEvent>,
         mut auto_login: AutoLoginCredentials,
         auto_tx: mpsc::Sender<Vec<u8>>,
+        mut shutdown_rx: oneshot::Receiver<()>,
+        close_gate: Arc<AtomicBool>,
     ) {
         let mut buf = [0u8; 4096];
         let mut login_buf = String::new();
 
         loop {
-            match reader.read(&mut buf).await {
+            // read 是取消安全的，被 select 中断不会丢数据
+            let read_result = tokio::select! {
+                result = reader.read(&mut buf) => result,
+                _ = &mut shutdown_rx => {
+                    debug!(session_id = %session_id, "telnet read loop stopped by shutdown signal");
+                    // Closed 由 write_loop 统一上报
+                    break;
+                }
+            };
+
+            match read_result {
                 Ok(0) => {
                     info!(session_id = %session_id, "telnet connection closed by remote");
-                    let _ = event_tx
-                        .send(SessionEvent::Closed(session_id.clone()))
-                        .await;
+                    emit_closed_once(&close_gate, &event_tx, &session_id).await;
                     break;
                 }
                 Ok(n) => {
@@ -145,9 +169,7 @@ impl TelnetSession {
                             SessionState::Error(e.to_string()),
                         ))
                         .await;
-                    let _ = event_tx
-                        .send(SessionEvent::Closed(session_id.clone()))
-                        .await;
+                    emit_closed_once(&close_gate, &event_tx, &session_id).await;
                     break;
                 }
             }
@@ -161,6 +183,8 @@ impl TelnetSession {
         mut cmd_rx: mpsc::Receiver<SessionCommand>,
         mut auto_rx: mpsc::Receiver<Vec<u8>>,
         event_tx: mpsc::Sender<SessionEvent>,
+        shutdown_tx: oneshot::Sender<()>,
+        close_gate: Arc<AtomicBool>,
     ) {
         loop {
             tokio::select! {
@@ -170,9 +194,6 @@ impl TelnetSession {
                         Some(SessionCommand::Write(data)) => {
                             if let Err(e) = writer.write_all(&data).await {
                                 error!(session_id = %session_id, error = %e, "telnet write error");
-                                let _ = event_tx
-                                    .send(SessionEvent::Closed(session_id.clone()))
-                                    .await;
                                 break;
                             }
                         }
@@ -211,6 +232,115 @@ impl TelnetSession {
                 }
             }
         }
+
+        // 唤醒 read_loop 并上报关闭，覆盖主动断开 / 写失败 / 命令通道关闭三条退出路径
+        let _ = shutdown_tx.send(());
+        emit_closed_once(&close_gate, &event_tx, &session_id).await;
+    }
+}
+
+/// 上报会话关闭（门控确保同一会话只上报一次）
+async fn emit_closed_once(
+    close_gate: &AtomicBool,
+    event_tx: &mpsc::Sender<SessionEvent>,
+    session_id: &str,
+) {
+    if close_gate.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let _ = event_tx
+        .send(SessionEvent::Closed(session_id.to_string()))
+        .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use tokio::net::TcpListener;
+    use xk_protocol::Protocol;
+
+    fn test_config(port: u16) -> ConnectionConfig {
+        ConnectionConfig {
+            id: "telnet-session".into(),
+            name: "Test Telnet".into(),
+            protocol: Protocol::Telnet,
+            host: "127.0.0.1".into(),
+            port,
+            // 留空以跳过自动登录，避免干扰事件断言
+            username: String::new(),
+            auth_ref: String::new(),
+            group_id: None,
+            tag_color: None,
+            jump_host: None,
+            tunnels: vec![],
+            forward_agent: false,
+            use_tls: false,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    /// 回归测试：对端不主动关闭连接时，主动断开也必须上报 Closed 且 read_loop 要退出。
+    ///
+    /// 修复前：Disconnect 分支只 shutdown 写半边，既不发 Closed，
+    /// read_loop 也会永久阻塞在 read() 上（对应网络设备等不主动断连的服务端）。
+    #[tokio::test]
+    async fn disconnect_emits_closed_and_stops_read_loop() {
+        // 模拟只 accept、不主动关闭连接的服务端
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind listener");
+        let addr = listener.local_addr().expect("local addr");
+        let (send_now_tx, send_now_rx) = oneshot::channel::<()>();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            // 等测试放行后再写数据：此时客户端已断开，read_loop 应该早已退出
+            let _ = send_now_rx.await;
+            let _ = stream.write_all(b"late output").await;
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        });
+
+        let (event_tx, mut event_rx) = mpsc::channel(32);
+        let cmd_tx = TelnetSession::connect(&test_config(addr.port()), event_tx)
+            .await
+            .expect("telnet connect should succeed");
+
+        cmd_tx
+            .send(SessionCommand::Disconnect)
+            .await
+            .expect("disconnect command should be accepted");
+
+        // 主动断开必须上报 Closed
+        let got_closed = timeout(Duration::from_secs(5), async {
+            while let Some(event) = event_rx.recv().await {
+                if matches!(event, SessionEvent::Closed(_)) {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .expect("should receive Closed before timeout");
+        assert!(got_closed, "主动断开应上报 Closed 事件");
+
+        // read_loop 应已退出：服务端此后再写数据也不应产生 Data 事件。
+        // 两个 task 都退出后 event_tx 全部 drop，recv() 返回 None。
+        send_now_tx.send(()).expect("trigger server write");
+        let stray_data = timeout(Duration::from_millis(500), async {
+            while let Some(event) = event_rx.recv().await {
+                if matches!(event, SessionEvent::Data(_, _)) {
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+        assert!(
+            !matches!(stray_data, Ok(true)),
+            "read_loop 未退出，仍在转发已断开会话的数据"
+        );
+
+        server.abort();
     }
 }
 

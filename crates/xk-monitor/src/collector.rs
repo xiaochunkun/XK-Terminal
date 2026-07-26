@@ -8,15 +8,17 @@ use crate::metrics::{SystemMetrics, TopProcess};
 ///
 /// 使用 `__CPU__`/`__MEM__`/`__DISK__`/`__LOAD__`/`__NET__`/`__UPTIME__`/`__TOPCPU__`/`__TOPMEM__` 标记分隔各段输出。
 pub fn collect_command() -> &'static str {
+    // 各段用 `;` 分隔（而非 `&&`）：任一段失败不中断后续段，
+    // 保证所有标记都输出，parse_metrics 对缺值段自行容错
     concat!(
-        "echo '__CPU__' && top -bn1 | grep 'Cpu(s)' | awk '{print $2+$4}' && ",
-        "echo '__MEM__' && awk '/MemTotal:/{t=$2} /MemAvailable:/{a=$2} END{u=t-a; printf \"%d %d %.1f\\n\",t/1024,u/1024,u/t*100}' /proc/meminfo && ",
-        "echo '__DISK__' && df -h / | awk 'NR==2{gsub(/%/,\"\",$5); print $5}' && ",
-        "echo '__LOAD__' && cat /proc/loadavg | awk '{print $1,$2,$3}' && ",
-        "echo '__NET__' && cat /proc/net/dev | awk '/eth0:|ens|enp|wlan0:/{gsub(/:/,\" \",$1); print $2,$10}' | head -1 && ",
-        "echo '__UPTIME__' && uptime -p 2>/dev/null || uptime && ",
-        "echo '__TOPCPU__' && ps -eo pid=,comm=,%cpu= --sort=-%cpu | head -5 && ",
-        "echo '__TOPMEM__' && ps -eo pid=,comm=,rss=,%mem= --sort=-rss | head -5"
+        "echo '__CPU__' ; top -bn1 | grep 'Cpu(s)' | awk '{print $2+$4}' ; ",
+        "echo '__MEM__' ; awk '/MemTotal:/{t=$2} /MemAvailable:/{a=$2} END{u=t-a; printf \"%d %d %.1f\\n\",t/1024,u/1024,u/t*100}' /proc/meminfo ; ",
+        "echo '__DISK__' ; df -h / | awk 'NR==2{gsub(/%/,\"\",$5); print $5}' ; ",
+        "echo '__LOAD__' ; cat /proc/loadavg | awk '{print $1,$2,$3}' ; ",
+        "echo '__NET__' ; cat /proc/net/dev | awk '/eth0:|ens|enp|wlan0:/{gsub(/:/,\" \",$1); print $2,$10}' | head -1 ; ",
+        "echo '__UPTIME__' ; uptime -p 2>/dev/null || uptime ; ",
+        "echo '__TOPCPU__' ; ps -eo pid=,comm=,%cpu= --sort=-%cpu | head -5 ; ",
+        "echo '__TOPMEM__' ; ps -eo pid=,comm=,rss=,%mem= --sort=-rss | head -5"
     )
 }
 

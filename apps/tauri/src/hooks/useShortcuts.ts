@@ -23,6 +23,22 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return editable instanceof HTMLElement;
 }
 
+/** 事件目标是否为 xterm 的键盘输入 textarea（终端聚焦时的实际目标） */
+function isXtermInput(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.classList.contains('xterm-helper-textarea');
+}
+
+/**
+ * 终端聚焦时仅放行不与 shell 按键冲突的快捷键：
+ * 带 Shift/Alt 修饰的组合，以及 Ctrl+Tab / Ctrl+数字。
+ * 纯 Ctrl+字母（如 Ctrl+K/W/P/B）必须透传给终端（readline 常用键）。
+ */
+function isTerminalSafeBinding(binding: string | null | undefined): boolean {
+  if (!binding) return false;
+  if (binding.includes('Shift+') || binding.includes('Alt+')) return true;
+  return /^Ctrl\+(Tab|[1-9])$/.test(binding);
+}
+
 function togglePanelIfNeeded(panel: PanelId) {
   const state = useUiStore.getState();
   if (state.activePanel === panel && state.sidebarVisible) {
@@ -225,11 +241,13 @@ export function useShortcuts() {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.isComposing) return;
-      if (isEditableTarget(event.target)) return;
+      const inTerminal = isXtermInput(event.target);
+      if (!inTerminal && isEditableTarget(event.target)) return;
 
       for (const definition of SHORTCUT_DEFINITIONS) {
         const binding = resolvedBindings[definition.id];
         if (!eventMatchesShortcut(event, binding)) continue;
+        if (inTerminal && !isTerminalSafeBinding(binding)) return;
 
         event.preventDefault();
         void executeShortcutAction(definition.id);

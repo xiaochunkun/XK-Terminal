@@ -83,10 +83,20 @@ pub async fn session_resize(
 #[tauri::command]
 pub async fn session_disconnect(
     state: State<'_, Arc<Mutex<SessionManager>>>,
+    mcp_state: State<'_, McpState>,
     id: SessionId,
 ) -> Result<(), String> {
-    let mut mgr = state.lock().await;
-    mgr.disconnect(&id).await.map_err(|e| e.to_string())
+    let result = {
+        let mut mgr = state.lock().await;
+        mgr.disconnect(&id).await.map_err(|e| e.to_string())
+    };
+    // 主动断开时 SSH/Telnet 会话不发 Closed 事件，
+    // 这里显式清理 MCP 会话表与输出缓冲，避免泄漏
+    {
+        let mut mcp = mcp_state.lock().await;
+        mcp.handle_closed(&id);
+    }
+    result
 }
 
 /// 创建 SSH 终端会话

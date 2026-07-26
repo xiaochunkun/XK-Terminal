@@ -240,6 +240,10 @@ pub struct SshClientHandler {
     pub pty_channel_id: Arc<AtomicU32>,
     /// 关闭事件门控（避免重复 Closed / 区分主动断开）
     pub close_event_gate: Arc<CloseEventGate>,
+    /// 是否把通道数据当终端输出上报。
+    /// 跳板机 / 隧道连接没有终端，其通道承载的是被转发的流量，必须置 false，
+    /// 否则会被 pty_channel_id 的 UNSET（全部转发）语义当成终端输出发给前端。
+    pub forward_terminal_data: bool,
 }
 
 
@@ -413,6 +417,9 @@ impl client::Handler for SshClientHandler {
         data: &[u8],
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
+        if !self.forward_terminal_data {
+            return Ok(());
+        }
         let pty_id = self.pty_channel_id.load(Ordering::Relaxed);
         if pty_id == PTY_CHANNEL_UNSET || u32::from(channel) == pty_id {
             let _ = self
@@ -434,6 +441,9 @@ impl client::Handler for SshClientHandler {
         data: &[u8],
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
+        if !self.forward_terminal_data {
+            return Ok(());
+        }
         let pty_id = self.pty_channel_id.load(Ordering::Relaxed);
         if pty_id == PTY_CHANNEL_UNSET || u32::from(channel) == pty_id {
             let _ = self

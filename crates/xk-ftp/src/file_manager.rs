@@ -27,6 +27,16 @@ impl FtpFileManager {
         }
     }
 
+    /// 关闭 FTP 连接（发送 QUIT，让服务端及时释放连接槽位）
+    ///
+    /// 仅靠 drop 关闭 socket 会让服务端等到空闲超时才回收，频繁开关会撞连接数上限。
+    pub async fn close(&self) {
+        let mut ftp = self.ftp.lock().await;
+        if let Err(e) = ftp.quit().await {
+            debug!(error = %e, "FTP quit failed");
+        }
+    }
+
     /// 递归删除目录（调用时需已持有 ftp 锁）
     async fn remove_dir_recursive(ftp: &mut AsyncFtpStream, path: &str) -> Result<()> {
         // 尝试用 MLSD 列出目录内容，失败则回退到 LIST

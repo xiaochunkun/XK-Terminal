@@ -413,13 +413,15 @@ impl MobileSessionManager {
     /// 上传文件（本地路径 → 远程路径）
     pub async fn file_upload(&self, session_id: String, local_path: String, remote_path: String) -> Result<(), MobileError> {
         let mgr = self.inner.lock().await;
-        mgr.file_upload(&session_id, std::path::Path::new(&local_path), &remote_path).await.map_err(MobileError::from)
+        let control = std::sync::Arc::new(xk_protocol::TransferControl::new());
+        mgr.file_upload(&session_id, std::path::Path::new(&local_path), &remote_path, control, None).await.map_err(MobileError::from)
     }
 
     /// 下载文件（远程路径 → 本地路径）
     pub async fn file_download(&self, session_id: String, remote_path: String, local_path: String) -> Result<(), MobileError> {
         let mgr = self.inner.lock().await;
-        mgr.file_download(&session_id, &remote_path, std::path::Path::new(&local_path)).await.map_err(MobileError::from)
+        let control = std::sync::Arc::new(xk_protocol::TransferControl::new());
+        mgr.file_download(&session_id, &remote_path, std::path::Path::new(&local_path), control, None).await.map_err(MobileError::from)
     }
 }
 

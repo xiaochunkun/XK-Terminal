@@ -92,6 +92,9 @@ const CONNECT_TIMEOUT_SECS: u64 = 15;
 /// 必须 >= host_key.rs 中 request_user_confirmation 的 60s 超时
 const HANDSHAKE_TIMEOUT_SECS: u64 = 75;
 
+/// 跳板机链路握手超时（秒）— 跳板机与目标机可能各需一次 60s 的主机密钥确认
+const JUMP_HANDSHAKE_TIMEOUT_SECS: u64 = 150;
+
 /// 空闲保活间隔（秒）
 const KEEPALIVE_INTERVAL_SECS: u64 = 30;
 
@@ -209,14 +212,29 @@ impl SshSession {
             remote_forwards: remote_fwd_map.clone(),
             pty_channel_id: Arc::clone(&pty_channel_id),
             close_event_gate: Arc::clone(&close_event_gate),
+            forward_terminal_data: true,
         };
 
 
         let (mut handle, jump_handle) = if let Some(ref jump) = config.jump_host {
-            // 通过跳板机连接
+            // 通过跳板机连接：可能需要主机密钥用户确认时使用更长的超时
+            let jump_timeout_secs = if host_key_pending.is_some() {
+                JUMP_HANDSHAKE_TIMEOUT_SECS
+            } else {
+                CONNECT_TIMEOUT_SECS * 2
+            };
             match tokio::time::timeout(
-                std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS * 2),
-                connect_via_jump_host(jump, &host, port, ssh_config, handler),
+                std::time::Duration::from_secs(jump_timeout_secs),
+                connect_via_jump_host(
+                    jump,
+                    &host,
+                    port,
+                    ssh_config,
+                    handler,
+                    event_tx.clone(),
+                    known_hosts_path.clone(),
+                    host_key_pending.clone(),
+                ),
             )
             .await
             {
@@ -552,9 +570,13 @@ impl SshSession {
     /// 仅建立已认证的 SSH 连接，不打开 PTY/Shell（用于端口转发隧道）
     ///
     /// 返回 `SshClientRef` 供隧道调用 `open_direct_tcpip` 等方法。
+    ///
+    /// `event_tx` 传 `Some` 时用真实事件通道，未知/变更的主机密钥确认请求才能到达前端；
+    /// 传 `None` 时退回内部 dummy 通道（事件被丢弃，主机密钥确认将等待超时后判定拒绝）。
     pub async fn connect_handle_only(
         config: &ConnectionConfig,
         label: &str,
+        event_tx: Option<mpsc::Sender<SessionEvent>>,
         known_hosts_path: Option<PathBuf>,
         host_key_pending: Option<HostKeyPendingMap>,
     ) -> Result<SshClientRef> {
@@ -567,12 +589,20 @@ impl SshSession {
         let ssh_config = Arc::new(build_ssh_client_config());
 
 
-        // 创建 dummy event channel（隧道专用连接不需要终端事件）
-        let (dummy_tx, _dummy_rx) = mpsc::channel(16);
+        // 未提供事件通道时创建 dummy（隧道连接本身不需要终端事件）。
+        // 接收端要在整个连接过程中保持存活，否则 handler 的 send 会直接失败。
+        let (event_tx, _dummy_rx) = match event_tx {
+            Some(tx) => (tx, None),
+            None => {
+                let (tx, rx) = mpsc::channel(16);
+                (tx, Some(rx))
+            }
+        };
+
         let remote_fwd_map = new_remote_forward_map();
         let handler = SshClientHandler {
             session_id: label.to_string(),
-            event_tx: dummy_tx,
+            event_tx: event_tx.clone(),
             host: host.clone(),
             port,
             known_hosts_path: known_hosts_path.clone(),
@@ -580,13 +610,28 @@ impl SshSession {
             remote_forwards: remote_fwd_map.clone(),
             pty_channel_id: Arc::new(AtomicU32::new(PTY_CHANNEL_UNSET)),
             close_event_gate: Arc::new(CloseEventGate::default()),
+            forward_terminal_data: false,
         };
 
 
         let (mut handle, jump_handle) = if let Some(ref jump) = config.jump_host {
+            let jump_timeout_secs = if host_key_pending.is_some() {
+                JUMP_HANDSHAKE_TIMEOUT_SECS
+            } else {
+                CONNECT_TIMEOUT_SECS * 2
+            };
             match tokio::time::timeout(
-                std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS * 2),
-                connect_via_jump_host(jump, &host, port, ssh_config, handler),
+                std::time::Duration::from_secs(jump_timeout_secs),
+                connect_via_jump_host(
+                    jump,
+                    &host,
+                    port,
+                    ssh_config,
+                    handler,
+                    event_tx,
+                    known_hosts_path.clone(),
+                    host_key_pending.clone(),
+                ),
             )
             .await
             {
@@ -725,6 +770,9 @@ async fn connect_via_jump_host(
     target_port: u16,
     target_config: Arc<client::Config>,
     target_handler: SshClientHandler,
+    event_tx: mpsc::Sender<SessionEvent>,
+    known_hosts_path: Option<PathBuf>,
+    host_key_pending: Option<HostKeyPendingMap>,
 ) -> Result<(
     client::Handle<SshClientHandler>,
     client::Handle<SshClientHandler>,
@@ -738,17 +786,19 @@ async fn connect_via_jump_host(
 
     // ── 1. 连接跳板机 ──
     let jump_config = Arc::new(client::Config::default());
-    let (dummy_tx, _dummy_rx) = mpsc::channel(16);
     let jump_handler = SshClientHandler {
+        // 跳板机用独立的 session_id 做密钥确认，前端按事件里的 session_id 回应即可
         session_id: format!("jump-{}", jump.host),
-        event_tx: dummy_tx,
+        event_tx,
         host: jump.host.clone(),
         port: jump.port,
-        known_hosts_path: None,
-        host_key_pending: None,
+        known_hosts_path,
+        host_key_pending,
         remote_forwards: new_remote_forward_map(),
         pty_channel_id: Arc::new(AtomicU32::new(PTY_CHANNEL_UNSET)),
         close_event_gate: Arc::new(CloseEventGate::default()),
+        // 跳板机通道里跑的是目标机的 SSH 流量，不是终端输出
+        forward_terminal_data: false,
     };
 
 
@@ -955,6 +1005,28 @@ async fn command_loop(
 
 
 
+/// exec 单个流（stdout / stderr）的最大累积字节数
+///
+/// 防止 `cat 大文件` 之类的命令把整个文件读进内存。
+pub(crate) const EXEC_OUTPUT_LIMIT: usize = 1024 * 1024;
+
+/// 输出被截断时追加的提示
+pub(crate) const EXEC_TRUNCATED_NOTICE: &str = "\n[输出已截断]";
+
+/// 向缓冲区追加数据，累积到 `EXEC_OUTPUT_LIMIT` 后停止累积并置位 `truncated`
+pub(crate) fn append_capped(buf: &mut Vec<u8>, data: &[u8], truncated: &mut bool) {
+    if *truncated {
+        return;
+    }
+    let remaining = EXEC_OUTPUT_LIMIT.saturating_sub(buf.len());
+    if data.len() > remaining {
+        buf.extend_from_slice(&data[..remaining]);
+        *truncated = true;
+    } else {
+        buf.extend_from_slice(data);
+    }
+}
+
 /// 通过独立 channel 执行远程命令（非交互式）
 async fn exec_command(
     handle: &client::Handle<SshClientHandler>,
@@ -984,8 +1056,11 @@ async fn exec_command(
     }
 
     // 通过 ChannelMsg 收集 stdout / stderr / exit_status
+    // 达到上限后只停止累积、继续排空 channel，否则拿不到 ExitStatus 也无法正常收尾
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
+    let mut stdout_truncated = false;
+    let mut stderr_truncated = false;
     let mut exit_code: i32 = -1;
 
     loop {
@@ -994,12 +1069,12 @@ async fn exec_command(
         };
         match msg {
             russh::ChannelMsg::Data { ref data } => {
-                stdout.extend_from_slice(data);
+                append_capped(&mut stdout, data, &mut stdout_truncated);
             }
             russh::ChannelMsg::ExtendedData { ref data, ext } => {
                 // ext == 1 是 SSH 协议定义的 stderr
                 if ext == 1 {
-                    stderr.extend_from_slice(data);
+                    append_capped(&mut stderr, data, &mut stderr_truncated);
                 }
             }
             russh::ChannelMsg::ExitStatus { exit_status } => {
@@ -1009,9 +1084,28 @@ async fn exec_command(
         }
     }
 
+    if stdout_truncated || stderr_truncated {
+        warn!(
+            command = %cmd,
+            limit_bytes = EXEC_OUTPUT_LIMIT,
+            stdout_truncated,
+            stderr_truncated,
+            "exec output reached size limit, remaining output discarded"
+        );
+    }
+
+    let mut stdout_text = String::from_utf8_lossy(&stdout).to_string();
+    if stdout_truncated {
+        stdout_text.push_str(EXEC_TRUNCATED_NOTICE);
+    }
+    let mut stderr_text = String::from_utf8_lossy(&stderr).to_string();
+    if stderr_truncated {
+        stderr_text.push_str(EXEC_TRUNCATED_NOTICE);
+    }
+
     ExecResult {
-        stdout: String::from_utf8_lossy(&stdout).to_string(),
-        stderr: String::from_utf8_lossy(&stderr).to_string(),
+        stdout: stdout_text,
+        stderr: stderr_text,
         exit_code,
         duration_ms: started.elapsed().as_millis() as u64,
     }

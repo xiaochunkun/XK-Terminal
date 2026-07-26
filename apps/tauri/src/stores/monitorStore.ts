@@ -10,6 +10,7 @@ interface MonitorStore {
   startPolling: (sessionId: string) => void;
   stopPolling: () => void;
   getHistory: (sessionId: string) => SystemMetrics[];
+  clearHistory: (sessionId: string) => void;
 }
 
 const MAX_POINTS = 60;
@@ -58,5 +59,18 @@ export const useMonitorStore = create<MonitorStore>((set, get) => ({
 
   getHistory: (sessionId: string) => {
     return get().metricsHistory[sessionId] ?? [];
+  },
+
+  clearHistory: (sessionId: string) => {
+    const state = get();
+    // 被清理的会话正在轮询时一并停止
+    if (state.pollSessionId === sessionId) {
+      state.stopPolling();
+    }
+    set((s) => {
+      if (!(sessionId in s.metricsHistory)) return s;
+      const { [sessionId]: _, ...rest } = s.metricsHistory;
+      return { metricsHistory: rest };
+    });
   },
 }));

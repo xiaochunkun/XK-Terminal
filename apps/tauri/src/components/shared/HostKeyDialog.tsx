@@ -10,11 +10,13 @@ import { IconAlertCircle } from '../../lib/icons';
  * - 密钥变更：警告可能的中间人攻击，显示新旧指纹
  */
 export default function HostKeyDialog() {
-  const [request, setRequest] = useState<HostKeyVerifyPayload | null>(null);
+  // 队列：多个会话同时请求验证时逐个处理，避免后到请求覆盖前一个导致其永久挂起
+  const [requests, setRequests] = useState<HostKeyVerifyPayload[]>([]);
+  const request = requests[0] ?? null;
 
   useEffect(() => {
     const unlisten = onHostKeyVerify((payload) => {
-      setRequest(payload);
+      setRequests((prev) => [...prev, payload]);
     });
     return () => {
       unlisten.then((fn) => fn());
@@ -29,7 +31,7 @@ export default function HostKeyDialog() {
       } catch (err) {
         console.error('host_key_respond error:', err);
       }
-      setRequest(null);
+      setRequests((prev) => prev.slice(1));
     },
     [request],
   );

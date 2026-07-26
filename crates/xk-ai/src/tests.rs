@@ -6,10 +6,18 @@
 
 #[cfg(test)]
 mod service_tests {
-    use xk_protocol::{AiConfig, ChatMessage, Role, XkError};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
 
+    use tempfile::TempDir;
+    use xk_protocol::{AiConfig, AppSettings, ChatMessage, Role, XkError};
+
+
+    use crate::debug_log::AiDebugLogger;
     use crate::service::AiService;
     use crate::tools::builtin_tools;
+
 
     fn test_config(endpoint: &str) -> AiConfig {
         AiConfig {
@@ -31,7 +39,40 @@ mod service_tests {
         }
     }
 
+    fn find_line<'a>(content: &'a str, needle: &str) -> &'a str {
+        content
+            .lines()
+            .find(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("missing log line for {needle}"))
+    }
+
+    fn start_mock_ai_server(response_status: &str, response_body: &str) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let addr = listener.local_addr().expect("local addr");
+        let status_line = response_status.to_string();
+        let body = response_body.to_string();
+
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept test request");
+            let mut buffer = [0u8; 8192];
+            let _ = stream.read(&mut buffer);
+
+            let response = format!(
+                "HTTP/1.1 {status_line}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write test response");
+            stream.flush().expect("flush test response");
+        });
+
+        (format!("http://{addr}"), handle)
+    }
+
     // ─── 测试：空 API Key 立即返回错误，不发起网络请求 ──────────────────────
+
 
     #[tokio::test]
     async fn test_empty_api_key_returns_error() {
@@ -130,7 +171,124 @@ mod service_tests {
         );
     }
 
+    #[tokio::test]
+    async fn test_ai_debug_log_masks_request_and_response_payloads() {
+        let tmp = TempDir::new().expect("temp dir");
+        let log_path = tmp.path().join("ai-debug.log");
+        let response_body = r#"{"choices":[{"message":{"content":"token=server-secret"},"finish_reason":"stop"}]}"#;
+        let (endpoint, server_handle) = start_mock_ai_server("200 OK", response_body);
+        let svc = AiService::new_with_debug_log(Some(AiDebugLogger::new(log_path.clone())));
+        let cfg = test_config(&endpoint);
+
+
+        let result = svc
+            .chat(
+                &cfg,
+                "sk-test-secret",
+                vec![user_message("Authorization: Bearer abc\npassword=hunter2\nnormal=value")],
+                Some(builtin_tools()),
+            )
+            .await;
+
+        server_handle.join().expect("server thread join");
+        assert!(result.is_ok(), "chat should succeed: {result:?}");
+
+        let content = std::fs::read_to_string(&log_path).expect("read ai debug log");
+        let request_line = find_line(&content, "\"event\":\"ai.request\"");
+        assert!(request_line.contains("[REDACTED]"), "request log should redact secrets: {request_line}");
+        assert!(!request_line.contains("hunter2"), "request log leaked password: {request_line}");
+        assert!(!request_line.contains("sk-test-secret"), "request log leaked api key: {request_line}");
+        assert!(request_line.contains("normal=value"), "request log should keep non-secret fields: {request_line}");
+
+        let response_line = find_line(&content, "\"event\":\"ai.response\"");
+        assert!(response_line.contains("[REDACTED]"), "response log should redact secrets: {response_line}");
+        assert!(!response_line.contains("server-secret"), "response log leaked response secret: {response_line}");
+    }
+
+    #[tokio::test]
+    async fn test_ai_debug_log_records_error_responses() {
+        let tmp = TempDir::new().expect("temp dir");
+        let log_path = tmp.path().join("ai-debug.log");
+        let response_body = r#"{"error":{"message":"invalid_request_error token=abc123"}}"#;
+        let (endpoint, server_handle) = start_mock_ai_server("400 Bad Request", response_body);
+        let svc = AiService::new_with_debug_log(Some(AiDebugLogger::new(log_path.clone())));
+        let cfg = test_config(&endpoint);
+
+
+        let result = svc
+            .chat(&cfg, "sk-test-secret", vec![user_message("ping")], None)
+            .await;
+
+        server_handle.join().expect("server thread join");
+        assert!(result.is_err(), "chat should fail on 400 response");
+
+        let content = std::fs::read_to_string(&log_path).expect("read ai debug log");
+        let error_line = find_line(&content, "\"event\":\"ai.response.error\"");
+        assert!(error_line.contains("400 Bad Request"), "error log should keep status: {error_line}");
+        assert!(error_line.contains("[REDACTED]"), "error log should redact secrets: {error_line}");
+        assert!(!error_line.contains("abc123"), "error log leaked token: {error_line}");
+    }
+
+    #[test]
+    fn test_ai_debug_log_rotates_when_file_too_large() {
+        let tmp = TempDir::new().expect("temp dir");
+        let log_path = tmp.path().join("ai-debug.log");
+        std::fs::write(&log_path, "x".repeat(70 * 1024)).expect("seed oversized log");
+
+        let logger = AiDebugLogger::new(log_path.clone());
+        logger.write_json("ai.request", serde_json::json!({ "message": "hello" }));
+
+        let rotated_path = tmp.path().join("ai-debug.log.1");
+        assert!(rotated_path.exists(), "rotated log should exist");
+
+        let current = std::fs::read_to_string(&log_path).expect("read current log");
+        assert!(current.contains("\"event\":\"ai.request\""), "new log entry should stay in current file");
+
+        let rotated = std::fs::read_to_string(&rotated_path).expect("read rotated log");
+        assert_eq!(rotated.len(), 70 * 1024, "oversized content should move to rotated file");
+    }
+
+    #[tokio::test]
+    async fn test_ai_debug_log_records_request_failures() {
+        let tmp = TempDir::new().expect("temp dir");
+        let log_path = tmp.path().join("ai-debug.log");
+        let svc = AiService::new_with_debug_log(Some(AiDebugLogger::new(log_path.clone())));
+        let cfg = test_config("http://127.0.0.1:1");
+
+        let result = svc
+            .chat(&cfg, "sk-test-secret", vec![user_message("token=client-secret")], None)
+            .await;
+
+        assert!(result.is_err(), "chat should fail on unreachable endpoint");
+
+        let content = std::fs::read_to_string(&log_path).expect("read ai debug log");
+        let request_line = find_line(&content, "\"event\":\"ai.request\"");
+        assert!(request_line.contains("[REDACTED]"), "request log should redact secrets: {request_line}");
+
+        let error_line = find_line(&content, "\"event\":\"ai.request.error\"");
+        assert!(error_line.contains("connection refused") || error_line.contains("ConnectError") || error_line.contains("error sending request"), "request error log should capture transport failure: {error_line}");
+        assert!(!error_line.contains("sk-test-secret"), "request error log leaked api key: {error_line}");
+    }
+
+    #[tokio::test]
+    async fn test_ai_debug_log_can_be_disabled_by_settings() {
+        let tmp = TempDir::new().expect("temp dir");
+        let log_path = tmp.path().join("ai-debug.log");
+        let mut settings = AppSettings::default();
+        settings.ai_debug_log_enabled = false;
+        let svc = AiService::new_with_settings(&settings);
+        let cfg = test_config("http://127.0.0.1:1");
+
+        let _ = svc
+            .chat(&cfg, "sk-test-secret", vec![user_message("token=client-secret")], None)
+            .await;
+
+        assert!(!log_path.exists(), "disabled debug log should not create ai-debug.log in temp context");
+    }
+
     // ─── 测试：AiConfig 默认值合法 ────────────────────────────────────────
+
+
 
     #[test]
     fn test_ai_config_defaults_are_valid() {

@@ -27,6 +27,7 @@ import {
 import ContextMenu, { type ContextMenuItem } from '../shared/ContextMenu';
 
 const UNGROUPED_DROP_ID = '__ungrouped__';
+const GROUP_LONG_PRESS_DELAY = 220;
 const noop = () => {};
 
 const controlButtonClass =
@@ -34,8 +35,7 @@ const controlButtonClass =
 const groupContainerBaseClass = 'relative rounded-md transition-all';
 const groupHeaderBaseClass =
   'flex items-center gap-1 rounded-sm px-1.5 py-1 text-text3 transition-colors';
-const groupToggleButtonClass =
-  'flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left disabled:pointer-events-none';
+
 const connectionItemBaseClass =
   'group flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors';
 
@@ -112,6 +112,9 @@ export default function ConnectionList({
     conn: ConnectionConfig;
   } | null>(null);
   const [groupContextMenu, setGroupContextMenu] = useState<GroupContextMenuState | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const groupListRef = useRef<HTMLDivElement | null>(null);
+
   const pointerDragRef = useRef<{
     connId: string;
     startX: number;
@@ -123,7 +126,10 @@ export default function ConnectionList({
     startX: number;
     startY: number;
     dragging: boolean;
+    longPressReady: boolean;
+    longPressTimer: number | null;
   } | null>(null);
+
 
   const showToast = useToastStore((s) => s.show);
   const loadAll = useConnectionStore((s) => s.loadAll);
@@ -205,6 +211,10 @@ export default function ConnectionList({
   }, []);
 
   const clearGroupPointerDrag = useCallback(() => {
+    const state = groupPointerDragRef.current;
+    if (state?.longPressTimer) {
+      window.clearTimeout(state.longPressTimer);
+    }
     groupPointerDragRef.current = null;
     setDraggingGroupId(null);
     setDragOverReorderGroupId(null);
@@ -231,27 +241,86 @@ export default function ConnectionList({
     const target = document.elementFromPoint(clientX, clientY);
     if (!(target instanceof HTMLElement)) return null;
     const container = target.closest('[data-group-sort-id]') as HTMLElement | null;
-    if (!container) return null;
-    const groupId = container.dataset.groupSortId;
-    if (!groupId) return null;
+    if (container) {
+      const groupId = container.dataset.groupSortId;
+      if (!groupId) return null;
 
-    const rect = container.getBoundingClientRect();
-    const midpointY = rect.top + rect.height / 2;
-    return {
-      groupId,
-      position: clientY >= midpointY ? 'after' : 'before' as 'before' | 'after',
-    };
+      const rect = container.getBoundingClientRect();
+      const midpointY = rect.top + rect.height / 2;
+      return {
+        groupId,
+        position: clientY >= midpointY ? 'after' : 'before' as 'before' | 'after',
+      };
+    }
+
+    const listElement = groupListRef.current;
+    const rootElement = rootRef.current;
+    if (!listElement || !rootElement) return null;
+
+    const sortableGroups = Array.from(
+      listElement.querySelectorAll<HTMLElement>('[data-group-sort-id]'),
+    );
+    const lastGroup = sortableGroups[sortableGroups.length - 1];
+
+    if (!lastGroup) return null;
+
+    const listRect = listElement.getBoundingClientRect();
+    const rootRect = rootElement.getBoundingClientRect();
+    const scrollBoundaryElement = rootElement.parentElement;
+    const scrollBoundaryRect = scrollBoundaryElement?.getBoundingClientRect();
+    const lastGroupRect = lastGroup.getBoundingClientRect();
+    const tailZoneBottom = Math.max(
+      listRect.bottom,
+      rootRect.bottom,
+      scrollBoundaryRect?.bottom ?? Number.NEGATIVE_INFINITY,
+    );
+    const withinTailZone = clientY >= lastGroupRect.bottom && clientY <= tailZoneBottom;
+    const horizontalLeft = Math.min(listRect.left, rootRect.left);
+    const horizontalRight = Math.max(listRect.right, rootRect.right);
+    const withinHorizontalBounds = clientX >= horizontalLeft && clientX <= horizontalRight;
+    const isInsideInteractiveBoundary = Boolean(
+
+      rootElement.contains(target) ||
+      target === rootElement ||
+      scrollBoundaryElement?.contains(target) ||
+      target === scrollBoundaryElement,
+    );
+
+    if (withinTailZone && withinHorizontalBounds && isInsideInteractiveBoundary) {
+      const groupId = lastGroup.dataset.groupSortId;
+      if (!groupId) return null;
+      return { groupId, position: 'after' as const };
+    }
+
+
+    return null;
   }, []);
+
+
 
   const handleGroupPointerDown = useCallback(
     (e: React.PointerEvent, groupId: string) => {
       if (e.button !== 0 || search.trim() || draggingConnId) return;
-      groupPointerDragRef.current = {
+
+      const nextState = {
         groupId,
         startX: e.clientX,
         startY: e.clientY,
         dragging: false,
+        longPressReady: false,
+        longPressTimer: null as number | null,
       };
+
+      nextState.longPressTimer = window.setTimeout(() => {
+        if (groupPointerDragRef.current?.groupId !== groupId) return;
+        groupPointerDragRef.current = {
+          ...nextState,
+          longPressReady: true,
+          longPressTimer: null,
+        };
+      }, GROUP_LONG_PRESS_DELAY);
+
+      groupPointerDragRef.current = nextState;
     },
     [draggingConnId, search],
   );
@@ -283,8 +352,12 @@ export default function ConnectionList({
       if (!groupState.dragging) {
         const deltaX = e.clientX - groupState.startX;
         const deltaY = e.clientY - groupState.startY;
-        if (Math.hypot(deltaX, deltaY) < 4) return;
+        if (!groupState.longPressReady || Math.hypot(deltaX, deltaY) < 4) return;
         groupState.dragging = true;
+        if (groupState.longPressTimer) {
+          window.clearTimeout(groupState.longPressTimer);
+          groupState.longPressTimer = null;
+        }
         setDraggingGroupId(groupState.groupId);
         document.body.style.cursor = 'grabbing';
         document.body.style.userSelect = 'none';
@@ -327,8 +400,14 @@ export default function ConnectionList({
         : null;
       const sourceGroupId = groupState.groupId;
       const didDrag = groupState.dragging;
+      const shouldToggleGroup = !didDrag && !groupState.longPressReady;
 
       clearGroupPointerDrag();
+
+      if (shouldToggleGroup) {
+        toggleGroupCollapse(sourceGroupId);
+        return;
+      }
 
       if (!didDrag || !target || target.groupId === sourceGroupId) return;
       void reorderGroups(sourceGroupId, target.groupId, target.position).catch((err) => {
@@ -360,6 +439,7 @@ export default function ConnectionList({
     resolveGroupIdFromPoint,
     resolveGroupSortTargetFromPoint,
     showToast,
+    toggleGroupCollapse,
   ]);
 
 
@@ -471,7 +551,9 @@ export default function ConnectionList({
   }, [contextMenu, onConnect, onDelete, onEdit, showToast]);
 
   return (
-    <div className="flex flex-col gap-2" onClick={closeContextMenu}>
+    <div ref={rootRef} className="flex h-full min-h-0 flex-col gap-2" onClick={closeContextMenu}>
+
+
       <div className="flex gap-1.5 items-center">
         <div className="relative flex-1">
           <IconSearch
@@ -505,7 +587,9 @@ export default function ConnectionList({
 
       </div>
 
-      <div className="space-y-0.5">
+      <div ref={groupListRef} className="min-h-0 flex-1 space-y-0.5 pb-6">
+
+
         {groups.map((group) => {
           const conns = grouped.get(group.id);
           if (!conns || conns.length === 0) {
@@ -639,7 +723,7 @@ function GroupSection({
   const showGroupDropHighlight = Boolean(isDragOver);
   const showReorderHighlight = Boolean(reorderTarget);
   const groupContainerClass = `${groupContainerBaseClass}${showGroupDropHighlight ? ' bg-primary/10 ring-1 ring-primary/30' : ''}${showReorderHighlight ? ' bg-primary/5' : ''}`;
-  const groupHeaderClass = `${groupHeaderBaseClass}${interactive ? ' cursor-grab active:cursor-grabbing hover:bg-bg-hover/50' : ' cursor-default'}${draggingGroup ? ' opacity-55' : ''}`;
+  const groupHeaderClass = `${groupHeaderBaseClass}${interactive ? ' cursor-default hover:bg-bg-hover/60' : ' cursor-default'}${draggingGroup ? ' opacity-55' : ''}`;
 
   return (
     <div
@@ -658,19 +742,17 @@ function GroupSection({
       <div
         onPointerDown={interactive ? onPointerDown : undefined}
         className={groupHeaderClass}
-        title={groupId ? (draggable ? '拖动分组调整顺序' : '搜索中暂不支持分组排序') : undefined}
+        title={groupId ? (draggable ? '点击展开，长按拖动排序' : '搜索中暂不支持分组排序') : undefined}
       >
-        {groupId && (
-          <span className="flex w-3 shrink-0 flex-col gap-0.5 text-text3/55" aria-hidden="true">
-            <span className="h-0.5 rounded-full bg-current" />
-            <span className="h-0.5 rounded-full bg-current" />
-            <span className="h-0.5 rounded-full bg-current" />
-          </span>
-        )}
         <button
-          onClick={onToggle}
-          className={groupToggleButtonClass}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle?.();
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-text3 transition-colors hover:bg-bg-hover hover:text-text2 disabled:pointer-events-none"
           disabled={dragActive || !onToggle}
+          aria-label={collapsed ? `展开分组 ${name}` : `折叠分组 ${name}`}
         >
           <IconChevronDown
             size={12}
@@ -678,10 +760,13 @@ function GroupSection({
               collapsed ? '-rotate-90' : ''
             }`}
           />
+        </button>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <span className="text-xs font-medium truncate">{name}</span>
           <span className="ml-auto text-[10px] opacity-60">{count}</span>
-        </button>
+        </div>
       </div>
+
       {!collapsed && (
         <div className={`ml-2 ${dragActive ? 'pointer-events-none' : ''}`}>
           {children}

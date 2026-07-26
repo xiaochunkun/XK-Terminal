@@ -74,7 +74,10 @@ export default function SettingsWorkspace() {
   const [maxTokens, setMaxTokens] = useState(4096);
   const [temperature, setTemperature] = useState(0.7);
   const [toolMaxRounds, setToolMaxRounds] = useState(12);
+  const [aiDebugLogEnabled, setAiDebugLogEnabled] = useState(true);
+  const [aiDebugLogMaxKb, setAiDebugLogMaxKb] = useState(64);
   const [toolPermissionMode, setToolPermissionMode] = useState<AiToolPermissionMode>('ask');
+
   const [denylistInput, setDenylistInput] = useState('');
   const [denylistPatterns, setDenylistPatterns] = useState<string[]>([]);
   const [fontSizeDraft, setFontSizeDraft] = useState(14);
@@ -100,7 +103,10 @@ export default function SettingsWorkspace() {
     setMaxTokens(ai.max_tokens);
     setTemperature(ai.temperature);
     setToolMaxRounds(settings.ai_tool_max_rounds);
+    setAiDebugLogEnabled(settings.ai_debug_log_enabled);
+    setAiDebugLogMaxKb(settings.ai_debug_log_max_kb);
     setToolPermissionMode(settings.ai_tool_permission_mode as AiToolPermissionMode);
+
     setDenylistPatterns(settings.ai_tool_approval_denylist);
     setFontSizeDraft(settings.font_size);
     setTerminalFontSizeDraft(settings.terminal_font_size);
@@ -145,6 +151,8 @@ export default function SettingsWorkspace() {
   const normalizedFontSize = Math.max(10, Math.min(32, Math.round(fontSizeDraft)));
   const normalizedTerminalFontSize = Math.max(10, Math.min(32, Math.round(terminalFontSizeDraft)));
   const normalizedToolMaxRounds = Math.max(1, Math.min(50, Math.round(toolMaxRounds)));
+  const normalizedAiDebugLogMaxKb = Math.max(1, Math.min(10240, Math.round(aiDebugLogMaxKb)));
+
   const normalizedShortcutOverrides = useMemo(
     () => normalizeShortcutOverrides(shortcutOverrides),
     [shortcutOverrides],
@@ -174,7 +182,10 @@ export default function SettingsWorkspace() {
     || maxTokens !== settings.ai.max_tokens
     || temperature !== settings.ai.temperature
     || normalizedToolMaxRounds !== settings.ai_tool_max_rounds
+    || aiDebugLogEnabled !== settings.ai_debug_log_enabled
+    || normalizedAiDebugLogMaxKb !== settings.ai_debug_log_max_kb
     || toolPermissionMode !== settings.ai_tool_permission_mode
+
     || !sameStringArray(normalizedDenylist, settings.ai_tool_approval_denylist)
     || normalizedFontSize !== settings.font_size
     || normalizedTerminalFontSize !== settings.terminal_font_size
@@ -243,8 +254,11 @@ export default function SettingsWorkspace() {
       never_ask_shortcut: neverAskShortcut,
       font_size: normalizedFontSize,
       terminal_font_size: normalizedTerminalFontSize,
+      ai_debug_log_enabled: aiDebugLogEnabled,
+      ai_debug_log_max_kb: normalizedAiDebugLogMaxKb,
       ai_tool_max_rounds: normalizedToolMaxRounds,
       ai_tool_permission_mode: toolPermissionMode,
+
       ai_tool_approval_denylist: normalizedDenylist,
       shortcut_overrides: normalizedShortcutOverrides,
     };
@@ -258,15 +272,19 @@ export default function SettingsWorkspace() {
   }, [
     hasNewApiKey,
     key,
+    aiDebugLogEnabled,
     maxTokens,
     neverAskShortcut,
     normalizedDenylist,
+
     normalizedEndpoint,
     normalizedFontSize,
     normalizedTerminalFontSize,
     normalizedModel,
     normalizedShortcutOverrides,
     normalizedToolMaxRounds,
+    normalizedAiDebugLogMaxKb,
+
     saveApiKey,
     saveSettings,
     settings,
@@ -419,6 +437,10 @@ export default function SettingsWorkspace() {
           {activeSection === 'ai-tools' && renderToolSection({
             toolMaxRounds,
             setToolMaxRounds,
+            aiDebugLogEnabled,
+            setAiDebugLogEnabled,
+            aiDebugLogMaxKb,
+            setAiDebugLogMaxKb,
             toolPermissionMode,
             setToolPermissionMode,
             denylistInput,
@@ -429,6 +451,7 @@ export default function SettingsWorkspace() {
             removeDenylistPattern,
             clearTestState,
           })}
+
           {activeSection === 'general' && renderGeneralSection(
             neverAskShortcut,
             setNeverAskShortcut,
@@ -796,6 +819,10 @@ function renderProviderSection({
 function renderToolSection({
   toolMaxRounds,
   setToolMaxRounds,
+  aiDebugLogEnabled,
+  setAiDebugLogEnabled,
+  aiDebugLogMaxKb,
+  setAiDebugLogMaxKb,
   toolPermissionMode,
   setToolPermissionMode,
   denylistInput,
@@ -808,6 +835,10 @@ function renderToolSection({
 }: {
   toolMaxRounds: number;
   setToolMaxRounds: Dispatch<SetStateAction<number>>;
+  aiDebugLogEnabled: boolean;
+  setAiDebugLogEnabled: Dispatch<SetStateAction<boolean>>;
+  aiDebugLogMaxKb: number;
+  setAiDebugLogMaxKb: Dispatch<SetStateAction<number>>;
   toolPermissionMode: AiToolPermissionMode;
   setToolPermissionMode: Dispatch<SetStateAction<AiToolPermissionMode>>;
   denylistInput: string;
@@ -818,6 +849,7 @@ function renderToolSection({
   removeDenylistPattern: (pattern: string) => void;
   clearTestState: () => void;
 }) {
+
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <SectionCard
@@ -863,7 +895,45 @@ function renderToolSection({
             AI 命令会隐形执行，不再回显到当前终端面板。
           </p>
         </FieldGroup>
+
+        <FieldGroup label="AI 调试日志">
+          <label className="flex items-center gap-3 rounded-xl border border-border bg-bg-hover/20 px-4 py-3 text-sm text-text">
+            <input
+              type="checkbox"
+              checked={aiDebugLogEnabled}
+              onChange={(e) => {
+                setAiDebugLogEnabled(e.target.checked);
+                clearTestState();
+              }}
+              className="h-4 w-4 rounded border-border bg-bg"
+            />
+            <span>启用独立 ai-debug.log（记录请求、响应、工具调用链路，自动脱敏）</span>
+          </label>
+        </FieldGroup>
+
+        <FieldGroup label="日志轮转大小（KB）">
+          <div className="flex items-center gap-3">
+            <input
+              type="number"
+              value={aiDebugLogMaxKb}
+              onChange={(e) => {
+                const next = parseInt(e.target.value, 10);
+                if (!Number.isNaN(next)) {
+                  setAiDebugLogMaxKb(next);
+                  clearTestState();
+                }
+              }}
+              min={1}
+              max={10240}
+              step={1}
+              disabled={!aiDebugLogEnabled}
+              className="form-input max-w-[180px] disabled:cursor-not-allowed disabled:opacity-50"
+            />
+            <span className="text-[11px] text-text3">范围 1-10240，默认 64，超过后滚转到 ai-debug.log.1</span>
+          </div>
+        </FieldGroup>
       </SectionCard>
+
 
       <SectionCard
         icon={IconShield}

@@ -140,7 +140,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
           try {
             // 目录上传：标记 filesTotal 以便接收 Rust 进度事件
             updateTransfer(sessionId, tid, { filesTotal: 2 });
-            await api.fileUploadDir(sessionId, normalizedPath, remotePath);
+            await api.fileUploadDir(sessionId, normalizedPath, remotePath, tid);
             if (!isCancelled()) {
               updateTransfer(sessionId, tid, { status: 'done', completedAt: Date.now() });
               successCount++;
@@ -173,6 +173,9 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
     let dragLeaveTimer: ReturnType<typeof setTimeout> | null = null;
 
     const unlisten = getCurrentWebviewWindow().onDragDropEvent(async (event) => {
+      // 拖拽事件是全窗口级的，每个 FileExplorer 实例都会收到；
+      // 只有当前激活标签才处理，否则会同时上传到所有已挂载的会话
+      if (useSessionStore.getState().activeSessionId !== sessionId) return;
       const { type } = event.payload;
 
       if (type === 'enter' || type === 'over') {
@@ -332,7 +335,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
             startedAt: Date.now(),
           });
           const targetDir = `${localDir}/${entry.name}`;
-          await api.fileDownloadDir(sessionId, entry.path, targetDir);
+          await api.fileDownloadDir(sessionId, entry.path, targetDir, tid);
           updateTransfer(sessionId, tid, { status: 'done', completedAt: Date.now() });
           successCount++;
         } else {

@@ -26,6 +26,6 @@ pub use xk_ai;
 pub use xk_storage;
 pub use xk_monitor;
 
-pub use manager::{SessionManager, SnapshotSection};
+pub use manager::{exec_via_channel, SessionManager, SnapshotSection, TransferCtx};
 pub use xk_ai::{builtin_tools, AiResponse, AiService, ToolDefinition};
 pub use xk_monitor::SystemMetrics;

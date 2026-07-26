@@ -62,11 +62,17 @@ impl RingBuffer {
 
         let skip = start_cursor.saturating_sub(available_start);
         let mut data: Vec<u8> = self.buf.iter().skip(skip).copied().collect();
-        if data.len() > max_bytes {
-            let drain_until = data.len() - max_bytes;
-            data.drain(..drain_until);
+        // since 语义是"自 cursor 起的新增输出"，超限时保留开头（含最早的关键报错），
+        // 丢弃尾部并提示截断；"最近输出"场景请用 tail
+        let truncated = data.len() > max_bytes;
+        if truncated {
+            data.truncate(max_bytes);
         }
-        String::from_utf8_lossy(&data).into_owned()
+        let mut text = String::from_utf8_lossy(&data).into_owned();
+        if truncated {
+            text.push_str("\n[输出已截断]");
+        }
+        text
     }
 
     pub fn clear(&mut self) {

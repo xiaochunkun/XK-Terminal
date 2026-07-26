@@ -6,6 +6,7 @@ const mockSshConnect = vi.fn();
 const mockGetConnections = vi.fn();
 const mockShowToast = vi.fn();
 const mockUpdateConnection = vi.fn();
+const mockSessionDisconnect = vi.fn();
 
 vi.mock('./tauri', () => ({
   api: {
@@ -14,6 +15,7 @@ vi.mock('./tauri', () => ({
     telnetConnect: vi.fn(),
     getConnections: (...args: unknown[]) => mockGetConnections(...args),
     mcpSetActiveSession: vi.fn().mockResolvedValue(undefined),
+    sessionDisconnect: (...args: unknown[]) => mockSessionDisconnect(...args),
   },
 }));
 
@@ -71,6 +73,8 @@ describe('sessionActions reconnectSession', () => {
     mockGetConnections.mockReset();
     mockShowToast.mockReset();
     mockUpdateConnection.mockReset();
+    mockSessionDisconnect.mockReset();
+    mockSessionDisconnect.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -142,6 +146,108 @@ describe('sessionActions reconnectSession', () => {
     expect(mockSshConnect).not.toHaveBeenCalled();
   });
 
+
+  it('单次重连失败后会继续按退避排程下一次重试', async () => {
+    addSshSession({ state: 'connected' });
+    mockGetConnections.mockResolvedValue([
+      {
+        id: 'conn-1',
+        name: 'Prod SSH',
+        protocol: 'ssh',
+        host: '127.0.0.1',
+        port: 22,
+        username: 'root',
+        auth_ref: 'auth-1',
+        group_id: null,
+        tag_color: null,
+        jump_host: null,
+        tunnels: [],
+        forward_agent: false,
+        use_tls: false,
+        created_at: 1,
+        updated_at: 1,
+      },
+    ]);
+    mockSshConnect.mockRejectedValueOnce(new Error('server not ready')).mockResolvedValue('ssh-new');
+
+    await act(async () => {
+      scheduleSessionReconnect('ssh-old');
+    });
+
+    // 第 1 次重试（1s 后）失败
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(mockSshConnect).toHaveBeenCalledTimes(1);
+    // 失败后仍处于重连流程，attempts 递增到 2
+    expect(useSessionStore.getState().sessions['ssh-old']).toMatchObject({
+      state: 'reconnecting',
+      reconnectAttempts: 2,
+    });
+
+    // 第 2 次重试（2s 后）成功
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(mockSshConnect).toHaveBeenCalledTimes(2);
+    expect(useSessionStore.getState().sessions['ssh-new']).toMatchObject({
+      state: 'connected',
+      reconnectAttempts: 0,
+    });
+  });
+
+  it('重连等待期间关闭标签不会复活标签，并断开新建的连接', async () => {
+    addSshSession({ state: 'connected' });
+    mockGetConnections.mockResolvedValue([
+      {
+        id: 'conn-1',
+        name: 'Prod SSH',
+        protocol: 'ssh',
+        host: '127.0.0.1',
+        port: 22,
+        username: 'root',
+        auth_ref: 'auth-1',
+        group_id: null,
+        tag_color: null,
+        jump_host: null,
+        tunnels: [],
+        forward_agent: false,
+        use_tls: false,
+        created_at: 1,
+        updated_at: 1,
+      },
+    ]);
+
+    // sshConnect 挂起，等我们手动放行
+    let resolveConnect: (id: string) => void = () => {};
+    mockSshConnect.mockImplementation(
+      () => new Promise<string>((resolve) => { resolveConnect = resolve; }),
+    );
+
+    await act(async () => {
+      scheduleSessionReconnect('ssh-old');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(mockSshConnect).toHaveBeenCalledTimes(1);
+
+    // 等待期间用户关闭标签
+    act(() => {
+      markSessionDisconnectIntent('ssh-old');
+      useSessionStore.getState().removeSession('ssh-old');
+    });
+
+    // 连接此时才建立成功
+    await act(async () => {
+      resolveConnect('ssh-new');
+      await vi.runOnlyPendingTimersAsync();
+    });
+
+    // 标签不复活，且刚建立的连接被断开
+    expect(useSessionStore.getState().sessions['ssh-new']).toBeUndefined();
+    expect(mockSessionDisconnect).toHaveBeenCalledWith('ssh-new');
+  });
 
   it('达到最大重试次数后停止自动重连并标记错误', async () => {
     addSshSession({ state: 'connected', reconnectAttempts: 3, maxReconnectAttempts: 3 });

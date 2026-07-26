@@ -1,6 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useSftpStore } from '../../stores/sftpStore';
+import { useTransferStore } from '../../stores/transferStore';
+import { useMonitorStore } from '../../stores/monitorStore';
 import { useUiStore } from '../../stores/uiStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import TerminalPane from '../terminal/TerminalPane';
@@ -36,13 +38,21 @@ export default function ContentArea() {
     setEditingFiles((prev) => ({ ...prev, [sessionId]: null }));
   }, []);
 
-  // 会话关闭时清理 sftpStore
+  // 会话关闭时清理各关联 store（sftp 浏览器 / 传输记录 / 监控历史）
   const removeBrowser = useSftpStore((s) => s.removeBrowser);
   useEffect(() => {
     const currentIds = new Set(tabOrder);
     const browsers = useSftpStore.getState().browsers;
     for (const id of Object.keys(browsers)) {
       if (!currentIds.has(id)) removeBrowser(id);
+    }
+    const transfers = useTransferStore.getState();
+    for (const id of Object.keys(transfers.transfers)) {
+      if (!currentIds.has(id)) transfers.clearAll(id);
+    }
+    const monitor = useMonitorStore.getState();
+    for (const id of Object.keys(monitor.metricsHistory)) {
+      if (!currentIds.has(id)) monitor.clearHistory(id);
     }
   }, [tabOrder, removeBrowser]);
 

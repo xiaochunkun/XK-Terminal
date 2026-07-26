@@ -157,12 +157,16 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      set((s) => ({
-        browsers: {
-          ...s.browsers,
-          [sessionId]: { ...s.browsers[sessionId], loading: false, error: message },
-        },
-      }));
+      set((s) => {
+        const prev = s.browsers[sessionId];
+        if (!prev) return s;
+        return {
+          browsers: {
+            ...s.browsers,
+            [sessionId]: { ...prev, loading: false, error: message },
+          },
+        };
+      });
       useToastStore.getState().show({ type: 'error', message: `加载目录失败: ${message}` });
     }
   },
@@ -194,12 +198,16 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      set((s) => ({
-        browsers: {
-          ...s.browsers,
-          [sessionId]: { ...s.browsers[sessionId], loading: false, error: message },
-        },
-      }));
+      set((s) => {
+        const prev = s.browsers[sessionId];
+        if (!prev) return s;
+        return {
+          browsers: {
+            ...s.browsers,
+            [sessionId]: { ...prev, loading: false, error: message },
+          },
+        };
+      });
       useToastStore.getState().show({ type: 'error', message: `刷新失败: ${message}` });
     }
   },
@@ -246,12 +254,16 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
       });
     }).catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
-      set((s) => ({
-        browsers: {
-          ...s.browsers,
-          [sessionId]: { ...s.browsers[sessionId], loading: false, error: message },
-        },
-      }));
+      set((s) => {
+        const prev = s.browsers[sessionId];
+        if (!prev) return s;
+        return {
+          browsers: {
+            ...s.browsers,
+            [sessionId]: { ...prev, loading: false, error: message },
+          },
+        };
+      });
     });
   },
 
@@ -290,12 +302,16 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
       });
     }).catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
-      set((s) => ({
-        browsers: {
-          ...s.browsers,
-          [sessionId]: { ...s.browsers[sessionId], loading: false, error: message },
-        },
-      }));
+      set((s) => {
+        const prev = s.browsers[sessionId];
+        if (!prev) return s;
+        return {
+          browsers: {
+            ...s.browsers,
+            [sessionId]: { ...prev, loading: false, error: message },
+          },
+        };
+      });
     });
   },
 

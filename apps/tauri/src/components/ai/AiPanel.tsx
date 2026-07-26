@@ -118,17 +118,22 @@ export default function AiPanel() {
   useEffect(() => {
     if (!activeConversation) return;
 
-    if (sshSessions.length === 0) {
-      if (activeConversation.boundSessionId !== null) {
+    const bound = activeConversation.boundSessionId;
+    // 已绑定：仅当会话从 store 中彻底移除时才解绑；
+    // 临时断线/重连中不改绑，避免命令被静默发到另一台服务器
+    if (bound) {
+      if (!sessions[bound]) {
         setConversationSessionId(activeConversation.id, null);
+        showToast({ type: 'info', message: '绑定的会话已关闭，请重新选择目标服务器' });
       }
       return;
     }
 
-    if (!activeConversation.boundSessionId || !sshSessions.some((s) => s.id === activeConversation.boundSessionId)) {
+    // 未绑定：自动绑到第一个已连接的 SSH 会话
+    if (sshSessions.length > 0) {
       setConversationSessionId(activeConversation.id, sshSessions[0].id);
     }
-  }, [activeConversation, sshSessions, setConversationSessionId]);
+  }, [activeConversation, sessions, sshSessions, setConversationSessionId, showToast]);
 
   useEffect(() => {
     const el = scrollRef.current;

@@ -54,11 +54,17 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     set((s) => {
       if (!s.sessions[id]) return s;
       const exists = s.pinnedSessionIds.includes(id);
-      return {
-        pinnedSessionIds: exists
-          ? s.pinnedSessionIds.filter((item) => item !== id)
-          : [...s.pinnedSessionIds, id],
-      };
+      const pinnedSessionIds = exists
+        ? s.pinnedSessionIds.filter((item) => item !== id)
+        : [...s.pinnedSessionIds, id];
+      // 固定标签移到 tabOrder 前部，保证显示顺序与存储顺序一致
+      // （拖拽排序、关闭右侧等操作都基于 tabOrder 下标）
+      const pinnedSet = new Set(pinnedSessionIds);
+      const tabOrder = [
+        ...s.tabOrder.filter((t) => pinnedSet.has(t)),
+        ...s.tabOrder.filter((t) => !pinnedSet.has(t)),
+      ];
+      return { pinnedSessionIds, tabOrder };
     }),
 
   addSession: (id, info) =>
@@ -144,6 +150,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }),
 
   closeOtherSessions: (keepId) => {
+    if (!get().sessions[keepId]) return [];
     const toClose = get().tabOrder.filter((id: string) => id !== keepId);
     set((s) => {
       const sessions = { [keepId]: s.sessions[keepId] };

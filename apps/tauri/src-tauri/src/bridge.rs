@@ -2,10 +2,13 @@
 //!
 //! 后台 task 持续监听 event_rx，将每个事件序列化后通过 Tauri emit 发送到 WebView。
 
+use std::sync::Arc;
+
 use tauri::{AppHandle, Emitter};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Mutex};
 use tracing::{debug, error};
 
+use xk_core::SessionManager;
 use xk_mcp::McpState;
 use xk_protocol::{SessionEvent, SessionState};
 
@@ -19,6 +22,7 @@ pub fn spawn_event_bridge(
     app: AppHandle,
     mut event_rx: mpsc::Receiver<SessionEvent>,
     mcp_state: McpState,
+    manager: Arc<Mutex<SessionManager>>,
 ) {
     tauri::async_runtime::spawn(async move {
         while let Some(event) = event_rx.recv().await {
@@ -53,12 +57,23 @@ pub fn spawn_event_bridge(
                 }
                 SessionEvent::Closed(id) => {
                     debug!(session_id = %id, "session closed");
+                    // 远端关闭时清理 SessionManager 中残留的会话句柄。
+                    // 用独立任务等锁，避免 connect 长持锁时阻塞事件转发。
+                    {
+                        let manager = manager.clone();
+                        let session_id = id.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let mut mgr = manager.lock().await;
+                            mgr.remove_closed(&session_id);
+                        });
+                    }
                     if let Err(e) = app.emit("session:closed", &id) {
                         error!(session_id = %id, error = %e, "emit session:closed failed");
                     }
                 }
                 SessionEvent::TransferProgress {
                     session_id,
+                    transfer_id,
                     file_name,
                     files_done,
                     files_total,
@@ -67,6 +82,7 @@ pub fn spawn_event_bridge(
                 } => {
                     let payload = serde_json::json!({
                         "session_id": session_id,
+                        "transfer_id": transfer_id,
                         "file_name": file_name,
                         "files_done": files_done,
                         "files_total": files_total,

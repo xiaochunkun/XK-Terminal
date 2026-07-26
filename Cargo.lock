@@ -7773,9 +7773,12 @@ name = "xk-ai"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
+ "dirs 5.0.1",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tracing",

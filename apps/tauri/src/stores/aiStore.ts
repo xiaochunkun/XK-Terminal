@@ -281,7 +281,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
       const apiMessages = toApiMessages(latestConversation?.messages ?? []);
       const useTools = (latestConversation?.boundSessionId ?? null) !== null;
 
-      const resp: AiChatResponse = await api.aiChat(config, apiKey, apiMessages, useTools);
+      const resp: AiChatResponse = await api.aiChat(config, apiKey, apiMessages, useTools, conversationId);
       if (get().currentRunId !== runId) return;
 
       const assistantMsg: UiChatMessage = {
@@ -374,7 +374,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
 
             if (!execResult) {
               set({ executingCommand: command });
-              execResult = await api.sessionExec(sessionId, command);
+              execResult = await api.sessionExec(sessionId, command, conversationId, round, tc.id);
               if (!isRunActive()) return;
               resultContent = execResult.stdout;
               if (execResult.stderr) {
@@ -412,7 +412,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
       try {
         const latestConversation = getConversationById(get().conversations, conversationId);
         const apiMessages = toApiMessages(latestConversation?.messages ?? []);
-        const resp: AiChatResponse = await api.aiChat(config, apiKey, apiMessages, true);
+        const resp: AiChatResponse = await api.aiChat(config, apiKey, apiMessages, true, conversationId);
         if (!isRunActive()) return;
 
         const assistantMsg: UiChatMessage = {

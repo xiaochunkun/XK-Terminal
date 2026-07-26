@@ -29,13 +29,34 @@ pub enum SessionCommand {
 }
 
 /// 远程命令执行结果
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ExecResult {
     pub stdout: String,
     pub stderr: String,
     pub exit_code: i32,
     /// 命令执行耗时（毫秒）
     pub duration_ms: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ExecResult;
+
+    #[test]
+    fn exec_result_serialization_includes_all_fields() {
+        let result = ExecResult {
+            stdout: "ok".into(),
+            stderr: String::new(),
+            exit_code: 0,
+            duration_ms: 18,
+        };
+
+        let value = serde_json::to_value(&result).expect("serialize exec result");
+        assert_eq!(value["stdout"], "ok");
+        assert_eq!(value["stderr"], "");
+        assert_eq!(value["exit_code"], 0);
+        assert_eq!(value["duration_ms"], 18);
+    }
 }
 
 /// Actor 事件（会话 → UI）
@@ -46,6 +67,8 @@ pub enum SessionEvent {
     /// 文件传输进度
     TransferProgress {
         session_id: SessionId,
+        /// 前端发起传输时生成的任务 ID，用于进度归属（旧调用方可为 None）
+        transfer_id: Option<String>,
         file_name: String,
         files_done: usize,
         files_total: usize,
