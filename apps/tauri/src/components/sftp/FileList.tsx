@@ -257,11 +257,18 @@ export default function FileList({
             icon: IconFolder,
             onClick: () => navigate(sessionId, entry.path),
           }]
-        : [{
-            label: '编辑',
-            icon: IconEdit,
-            onClick: () => onOpenFile?.(entry),
-          }]),
+        : (() => {
+            const allEntries = useSftpStore.getState().browsers[sessionId]?.entries ?? [];
+            const targets = selected.length > 0
+              ? allEntries.filter((en) => selected.includes(en.path) && !en.is_dir)
+              : [entry];
+            const finalTargets = targets.length > 0 ? targets : [entry];
+            return [{
+              label: finalTargets.length > 1 ? `编辑 ${finalTargets.length} 个文件` : '编辑',
+              icon: IconEdit,
+              onClick: () => finalTargets.forEach((en) => onOpenFile?.(en)),
+            }];
+          })()),
       {
         label: '下载',
         icon: IconDownload,

@@ -70,13 +70,15 @@ interface FileEditorProps {
   filePath: string;
   fileName: string;
   onClose: () => void;
+  /** 未保存状态变化时通知父组件（用于标签栏圆点与关闭确认） */
+  onModifiedChange?: (modified: boolean) => void;
 }
 
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
-export default function FileEditor({ sessionId, filePath, fileName, onClose }: FileEditorProps) {
+export default function FileEditor({ sessionId, filePath, fileName, onClose, onModifiedChange }: FileEditorProps) {
   const showToast = useToastStore((s) => s.show);
   const [content, setContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -112,6 +114,11 @@ export default function FileEditor({ sessionId, filePath, fileName, onClose }: F
 
     return () => { cancelled = true; };
   }, [sessionId, filePath]);
+
+  // 向父组件同步未保存状态
+  useEffect(() => {
+    onModifiedChange?.(modified);
+  }, [modified, onModifiedChange]);
 
   // 保存：直接从 Monaco editor 实例读取最新内容，不依赖 React state，
   // 避免 onChange → setContent → re-render 之间的异步延迟导致内容不同步。
