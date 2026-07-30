@@ -44,6 +44,17 @@ function UserMessage({ message }: { message: UiChatMessage }) {
 // ---------------------------------------------------------------------------
 
 function AssistantMessage({ message }: { message: UiChatMessage }) {
+  if (message.isError) {
+    return (
+      <div className="flex justify-start mb-3">
+        <div className="relative group max-w-[90%] px-3.5 py-2 rounded-xl rounded-tl-sm border border-red-500/30 bg-red-500/5 text-red-400 text-xs leading-relaxed">
+          <p className="whitespace-pre-wrap break-all select-text">{message.content}</p>
+          <CopyButton getText={() => message.content} />
+          <TimeStamp ts={message.timestamp} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex justify-start mb-3">
       <div className="max-w-[90%] px-3.5 py-2 rounded-xl rounded-tl-sm bg-bg-hover/60 text-text text-sm leading-relaxed ai-markdown">

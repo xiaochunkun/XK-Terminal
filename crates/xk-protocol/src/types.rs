@@ -159,9 +159,13 @@ pub enum Role {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ChatMessage {
     pub role: Role,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<ToolCall>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
 }
 
@@ -362,7 +366,7 @@ mod tests {
     use super::{ChatMessage, Role};
 
     #[test]
-    fn chat_message_serializes_reasoning_content_when_absent() {
+    fn chat_message_omits_none_fields_when_serializing() {
         let msg = ChatMessage {
             role: Role::Assistant,
             content: None,
@@ -372,8 +376,10 @@ mod tests {
         };
 
         let value = serde_json::to_value(&msg).expect("serialize chat message");
-        assert!(value.get("reasoning_content").is_some());
-        assert!(value["reasoning_content"].is_null());
+        assert!(value.get("content").is_none());
+        assert!(value.get("reasoning_content").is_none());
+        assert!(value.get("tool_calls").is_none());
+        assert!(value.get("tool_call_id").is_none());
     }
 
     #[test]

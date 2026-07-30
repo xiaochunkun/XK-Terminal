@@ -153,4 +153,77 @@ describe('aiStore tool tracing', () => {
       'conv-test',
     );
   });
+
+  it('aiChat reject 时，对话末尾追加一条 isError 消息', async () => {
+    mockAiChat.mockRejectedValueOnce(new Error('模拟网络错误'));
+
+    await useAiStore.getState().sendMessage(
+      '帮我检查系统信息',
+      {
+        endpoint: 'https://example.com/v1',
+        model: 'deepseek-chat',
+        api_key_ref: 'ai_api_key',
+        max_tokens: 512,
+        temperature: 0.3,
+      },
+      'sk-test',
+    );
+
+    const conversation = useAiStore.getState().conversations.find((c) => c.id === 'conv-test');
+    const lastMessage = conversation?.messages[conversation.messages.length - 1];
+
+    expect(lastMessage?.role).toBe('assistant');
+    expect(lastMessage?.isError).toBe(true);
+    expect(lastMessage?.content.startsWith('AI 请求失败：')).toBe(true);
+    expect(lastMessage?.content).toContain('模拟网络错误');
+
+    expect(mockShowToast).toHaveBeenCalled();
+    const toastCall = mockShowToast.mock.calls.find((call) => call[0]?.type === 'error');
+    expect(toastCall?.[0]?.message).toBe('AI 请求失败，详情见对话消息');
+    expect(toastCall?.[0]?.message).not.toBe(lastMessage?.content);
+  });
+
+  it('错误消息不回传给 API，且历史消息 content 不为 null、不含 reasoning_content', async () => {
+    mockAiChat.mockRejectedValueOnce(new Error('第一次失败'));
+
+    await useAiStore.getState().sendMessage(
+      '第一条消息',
+      {
+        endpoint: 'https://example.com/v1',
+        model: 'deepseek-chat',
+        api_key_ref: 'ai_api_key',
+        max_tokens: 512,
+        temperature: 0.3,
+      },
+      'sk-test',
+    );
+
+    mockAiChat.mockResolvedValueOnce({
+      content: '这是第二次的回复',
+      reasoning_content: null,
+      tool_calls: null,
+      finish_reason: 'stop',
+    });
+
+    await useAiStore.getState().sendMessage(
+      '第二条消息',
+      {
+        endpoint: 'https://example.com/v1',
+        model: 'deepseek-chat',
+        api_key_ref: 'ai_api_key',
+        max_tokens: 512,
+        temperature: 0.3,
+      },
+      'sk-test',
+    );
+
+    expect(mockAiChat).toHaveBeenCalledTimes(2);
+    const secondCallMessages = mockAiChat.mock.calls[1][2] as Array<Record<string, unknown>>;
+
+    for (const msg of secondCallMessages) {
+      expect(typeof msg.content === 'string' ? msg.content : '').not.toContain('AI 请求失败');
+      expect(Object.prototype.hasOwnProperty.call(msg, 'reasoning_content')).toBe(false);
+      expect(typeof msg.content).toBe('string');
+    }
+  });
 });

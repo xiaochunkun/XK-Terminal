@@ -29,6 +29,7 @@ export interface UiChatMessage {
   toolCallId?: string;
   execResult?: ExecResult;
   timestamp: number;
+  isError?: boolean;
 }
 
 export interface AiConversation {
@@ -174,13 +175,14 @@ function appendMessagesToConversation(
 
 /** Convert store UiChatMessages to API ChatMessages for the request */
 function toApiMessages(messages: UiChatMessage[]): ChatMessage[] {
-  return messages.map((m) => {
-    const msg: ChatMessage = { role: m.role, content: m.content || null };
-    if (m.reasoningContent !== undefined) msg.reasoning_content = m.reasoningContent;
-    if (m.toolCalls) msg.tool_calls = m.toolCalls;
-    if (m.toolCallId) msg.tool_call_id = m.toolCallId;
-    return msg;
-  });
+  return messages
+    .filter((m) => !m.isError)
+    .map((m) => {
+      const msg: ChatMessage = { role: m.role, content: m.content ?? '' };
+      if (m.toolCalls) msg.tool_calls = m.toolCalls;
+      if (m.toolCallId) msg.tool_call_id = m.toolCallId;
+      return msg;
+    });
 }
 
 const initialConversation = createEmptyConversation();
@@ -307,7 +309,17 @@ export const useAiStore = create<AiStore>((set, get) => ({
         set({ loading: false, currentRunId: null });
       }
       const message = err instanceof Error ? err.message : String(err);
-      useToastStore.getState().show({ type: 'error', message: `AI 请求失败: ${message}` });
+      const errorMsg: UiChatMessage = {
+        id: nextMsgId(),
+        role: 'assistant',
+        content: `AI 请求失败：${message}`,
+        isError: true,
+        timestamp: Date.now(),
+      };
+      set((current) => ({
+        conversations: appendMessagesToConversation(current.conversations, conversationId, [errorMsg]),
+      }));
+      useToastStore.getState().show({ type: 'error', message: 'AI 请求失败，详情见对话消息' });
     }
   },
 
@@ -432,7 +444,17 @@ export const useAiStore = create<AiStore>((set, get) => ({
       } catch (err) {
         if (!isRunActive()) return;
         const message = err instanceof Error ? err.message : String(err);
-        useToastStore.getState().show({ type: 'error', message: `AI 请求失败: ${message}` });
+        const errorMsg: UiChatMessage = {
+          id: nextMsgId(),
+          role: 'assistant',
+          content: `AI 请求失败：${message}`,
+          isError: true,
+          timestamp: Date.now(),
+        };
+        set((state) => ({
+          conversations: appendMessagesToConversation(state.conversations, conversationId, [errorMsg]),
+        }));
+        useToastStore.getState().show({ type: 'error', message: 'AI 请求失败，详情见对话消息' });
         break;
       }
     }
