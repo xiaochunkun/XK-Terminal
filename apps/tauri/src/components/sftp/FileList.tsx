@@ -325,6 +325,11 @@ export default function FileList({
         onClick: () => onPaste(),
       }] : []),
       { label: '', onClick: () => {}, separator: true },
+      ...(onRename ? [{
+        label: '重命名',
+        icon: IconEdit,
+        onClick: () => onRename(entry.path, entry.name),
+      }] : []),
       {
         label: '删除',
         icon: IconTrash,
