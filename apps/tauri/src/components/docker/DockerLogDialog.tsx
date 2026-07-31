@@ -36,7 +36,7 @@ export default function DockerLogDialog({ open, onClose, containerName, content 
 
         {/* Log content */}
         <div className="flex-1 overflow-auto p-4">
-          <pre className="text-xs text-text2 font-mono whitespace-pre-wrap break-all leading-relaxed">
+          <pre className="text-xs text-text2 font-mono whitespace-pre-wrap break-all leading-relaxed select-text cursor-text">
             {content || '无日志输出'}
           </pre>
         </div>

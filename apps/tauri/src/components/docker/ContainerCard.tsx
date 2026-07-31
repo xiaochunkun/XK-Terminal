@@ -52,7 +52,11 @@ export default function ContainerCard({ container, onAction, onLogs, onExec }: C
         <div className="text-[11px] text-text3 space-y-0.5">
           <div className="truncate">镜像: {container.image}</div>
           <div className="truncate">状态: {container.status}</div>
-          {container.ports && <div className="truncate">端口: {container.ports}</div>}
+          {container.ports && (
+            <div className="break-all" title={container.ports}>
+              端口: {formatPorts(container.ports)}
+            </div>
+          )}
         </div>
 
         {/* Actions */}
@@ -115,6 +119,12 @@ export default function ContainerCard({ container, onAction, onLogs, onExec }: C
       />
     </>
   );
+}
+
+function formatPorts(ports: string): string {
+  const parts = ports.split(',').map((p) => p.trim()).filter(Boolean);
+  const normalized = parts.map((p) => p.replace(/^(0\.0\.0\.0|\[::\]):/, ''));
+  return [...new Set(normalized)].join(', ');
 }
 
 function ActionBtn({
