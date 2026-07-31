@@ -15,20 +15,26 @@ import type { FileEntry } from '../../lib/tauri';
 import SettingsWorkspace from '../settings/SettingsWorkspace';
 import { getDisplayShortcut, resolveShortcutBindings } from '../../lib/shortcuts';
 
-/** 正在编辑的文件信息 */
-interface EditingFile {
-  path: string;
-  name: string;
+/** 工作区标签：编辑文件 或 额外文件列表 */
+type WorkTab =
+  | { kind: 'file'; path: string; name: string }
+  | { kind: 'list'; browserId: string; name: string };
+
+/** 标签唯一 id：file 用 path，list 用 browserId */
+function workTabId(t: WorkTab): string {
+  return t.kind === 'file' ? t.path : t.browserId;
 }
 
-/** 单个会话的多文件编辑状态 */
+/** 单个会话的多标签编辑状态 */
 interface SessionEditState {
-  files: EditingFile[];
-  /** 当前激活的文件路径；null 表示显示文件列表（标签仍保留） */
-  activePath: string | null;
+  tabs: WorkTab[];
+  /** 激活标签 id；null 表示默认文件列表 */
+  activeId: string | null;
   /** 有未保存修改的文件路径集合 */
   modified: Set<string>;
 }
+
+let listSeq = 0;
 
 export default function ContentArea() {
   const { sessions, activeSessionId, tabOrder, toggleViewMode } = useSessionStore();
@@ -44,41 +50,65 @@ export default function ContentArea() {
   const handleOpenFile = useCallback((sessionId: string, entry: FileEntry) => {
     if (entry.is_dir) return;
     setEditState((prev) => {
-      const cur = prev[sessionId] ?? { files: [], activePath: null, modified: new Set<string>() };
-      const exists = cur.files.some((f) => f.path === entry.path);
+      const cur = prev[sessionId] ?? { tabs: [], activeId: null, modified: new Set<string>() };
+      const exists = cur.tabs.some((t) => t.kind === 'file' && t.path === entry.path);
       return {
         ...prev,
         [sessionId]: {
           ...cur,
-          files: exists ? cur.files : [...cur.files, { path: entry.path, name: entry.name }],
-          activePath: entry.path,
+          tabs: exists ? cur.tabs : [...cur.tabs, { kind: 'file', path: entry.path, name: entry.name }],
+          activeId: entry.path,
         },
       };
     });
   }, []);
 
-  const closeFile = useCallback((sessionId: string, path: string) => {
+  const handleOpenDirList = useCallback((sessionId: string, entry: FileEntry) => {
+    const browserId = `${sessionId}::list-${++listSeq}`;
+    const sftp = useSftpStore.getState();
+    sftp.initBrowser(browserId, sessionId);
+    void sftp.navigate(browserId, entry.path);
     setEditState((prev) => {
-      const cur = prev[sessionId];
-      if (!cur) return prev;
-      const idx = cur.files.findIndex((f) => f.path === path);
-      const files = cur.files.filter((f) => f.path !== path);
-      const modified = new Set(cur.modified);
-      modified.delete(path);
-      const activePath = cur.activePath === path
-        ? files[Math.min(Math.max(idx, 0), files.length - 1)]?.path ?? null
-        : cur.activePath;
-      return { ...prev, [sessionId]: { files, activePath, modified } };
+      const cur = prev[sessionId] ?? { tabs: [], activeId: null, modified: new Set<string>() };
+      return {
+        ...prev,
+        [sessionId]: {
+          ...cur,
+          tabs: [...cur.tabs, { kind: 'list', browserId, name: entry.name }],
+          activeId: browserId,
+        },
+      };
     });
   }, []);
 
-  const requestCloseFile = useCallback((sessionId: string, path: string, name: string) => {
-    if (editState[sessionId]?.modified.has(path)) {
-      setCloseConfirm({ sessionId, path, name });
+  const closeTab = useCallback((sessionId: string, id: string) => {
+    setEditState((prev) => {
+      const cur = prev[sessionId];
+      if (!cur) return prev;
+      const idx = cur.tabs.findIndex((t) => workTabId(t) === id);
+      if (idx === -1) return prev;
+      const closing = cur.tabs[idx];
+      if (closing.kind === 'list') {
+        useSftpStore.getState().removeBrowser(closing.browserId);
+      }
+      const tabs = cur.tabs.filter((t) => workTabId(t) !== id);
+      const modified = new Set(cur.modified);
+      modified.delete(id);
+      const activeId = cur.activeId === id
+        ? (tabs[Math.min(Math.max(idx, 0), tabs.length - 1)] ? workTabId(tabs[Math.min(Math.max(idx, 0), tabs.length - 1)]) : null)
+        : cur.activeId;
+      return { ...prev, [sessionId]: { tabs, activeId, modified } };
+    });
+  }, []);
+
+  const requestCloseTab = useCallback((sessionId: string, tab: WorkTab) => {
+    const id = workTabId(tab);
+    if (tab.kind === 'file' && editState[sessionId]?.modified.has(tab.path)) {
+      setCloseConfirm({ sessionId, path: tab.path, name: tab.name });
     } else {
-      closeFile(sessionId, path);
+      closeTab(sessionId, id);
     }
-  }, [editState, closeFile]);
+  }, [editState, closeTab]);
 
   const handleModifiedChange = useCallback((sessionId: string, path: string, isModified: boolean) => {
     setEditState((prev) => {
@@ -90,11 +120,11 @@ export default function ContentArea() {
     });
   }, []);
 
-  const activateFile = useCallback((sessionId: string, path: string | null) => {
+  const activateTab = useCallback((sessionId: string, id: string | null) => {
     setEditState((prev) => {
       const cur = prev[sessionId];
-      if (!cur || cur.activePath === path) return prev;
-      return { ...prev, [sessionId]: { ...cur, activePath: path } };
+      if (!cur || cur.activeId === id) return prev;
+      return { ...prev, [sessionId]: { ...cur, activeId: id } };
     });
   }, []);
 
@@ -103,8 +133,8 @@ export default function ContentArea() {
   useEffect(() => {
     const currentIds = new Set(tabOrder);
     const browsers = useSftpStore.getState().browsers;
-    for (const id of Object.keys(browsers)) {
-      if (!currentIds.has(id)) removeBrowser(id);
+    for (const [bid, b] of Object.entries(browsers)) {
+      if (!currentIds.has(b.sessionId)) removeBrowser(bid);
     }
     const transfers = useTransferStore.getState();
     for (const id of Object.keys(transfers.transfers)) {
@@ -146,7 +176,7 @@ export default function ContentArea() {
             const showTerminal = hasTerminal && viewMode === 'terminal';
             const showSftp = hasSftp && (isFtp || viewMode === 'sftp');
             const edit = editState[id] ?? null;
-            const editFiles = edit?.files ?? [];
+            const workTabs = edit?.tabs ?? [];
 
             return (
               <div
@@ -176,33 +206,35 @@ export default function ContentArea() {
                 {/* SFTP/文件视图（SSH + FTP） */}
                 {showSftp && (
                   <div className="flex-1 min-h-0 flex flex-col">
-                    {/* 编辑器标签栏：有打开文件时显示 */}
-                    {editFiles.length > 0 && (
+                    {/* 标签栏：有打开标签时显示 */}
+                    {workTabs.length > 0 && (
                       <div className="flex items-center h-8 bg-bg-deep border-b border-border shrink-0 overflow-x-auto">
                         <button
-                          onClick={() => activateFile(id, null)}
+                          onClick={() => activateTab(id, null)}
                           title="返回文件列表"
                           className={`flex items-center gap-1 px-3 h-full text-xs border-r border-border shrink-0 transition-colors cursor-pointer
-                            ${edit?.activePath === null ? 'bg-bg text-text' : 'text-text3 hover:text-text hover:bg-bg-hover'}`}
+                            ${edit?.activeId === null ? 'bg-bg text-text' : 'text-text3 hover:text-text hover:bg-bg-hover'}`}
                         >
                           <IconFolder size={12} />
                           文件列表
                         </button>
-                        {editFiles.map((f) => {
-                          const isActiveTab = f.path === edit?.activePath;
-                          const isModified = edit?.modified.has(f.path) ?? false;
+                        {workTabs.map((t) => {
+                          const tid = workTabId(t);
+                          const isActiveTab = tid === edit?.activeId;
+                          const isModified = t.kind === 'file' && (edit?.modified.has(t.path) ?? false);
                           return (
                             <div
-                              key={f.path}
-                              onClick={() => activateFile(id, f.path)}
-                              title={f.path}
+                              key={tid}
+                              onClick={() => activateTab(id, tid)}
+                              title={t.kind === 'file' ? t.path : `文件列表：${t.name}`}
                               className={`flex items-center gap-1.5 px-3 h-full text-xs cursor-pointer border-r border-border shrink-0 transition-colors
                                 ${isActiveTab ? 'bg-bg text-text' : 'text-text3 hover:text-text hover:bg-bg-hover'}`}
                             >
-                              <span className="truncate max-w-40">{f.name}</span>
+                              {t.kind === 'list' && <IconFolder size={11} className="shrink-0" />}
+                              <span className="truncate max-w-40">{t.name}</span>
                               {isModified && <span className="text-warning">●</span>}
                               <button
-                                onClick={(e) => { e.stopPropagation(); requestCloseFile(id, f.path, f.name); }}
+                                onClick={(e) => { e.stopPropagation(); requestCloseTab(id, t); }}
                                 className="p-0.5 rounded-xs hover:bg-bg-hover text-text3 hover:text-text"
                                 title="关闭"
                               >
@@ -213,27 +245,38 @@ export default function ContentArea() {
                         })}
                       </div>
                     )}
-                    {/* 所有编辑器保持挂载，display 切换，避免切标签丢失未保存内容 */}
-                    {editFiles.map((f) => (
+                    {/* 编辑器全部挂载，display 切换，避免切标签丢失未保存内容 */}
+                    {workTabs.filter((t): t is Extract<WorkTab, { kind: 'file' }> => t.kind === 'file').map((f) => (
                       <div
                         key={f.path}
                         className="flex-1 min-h-0 flex-col"
-                        style={{ display: f.path === edit?.activePath ? 'flex' : 'none' }}
+                        style={{ display: f.path === edit?.activeId ? 'flex' : 'none' }}
                       >
                         <FileEditor
                           sessionId={id}
                           filePath={f.path}
                           fileName={f.name}
-                          onClose={() => closeFile(id, f.path)}
+                          onClose={() => closeTab(id, f.path)}
                           onModifiedChange={(m) => handleModifiedChange(id, f.path, m)}
                         />
                       </div>
                     ))}
-                    {/* 文件列表：无激活编辑文件时显示 */}
-                    {(edit?.activePath ?? null) === null && (
+                    {/* 额外文件列表标签：仅渲染激活的那个（状态在 sftpStore，卸载不丢） */}
+                    {workTabs.filter((t): t is Extract<WorkTab, { kind: 'list' }> => t.kind === 'list' && t.browserId === edit?.activeId).map((l) => (
+                      <FileExplorer
+                        key={l.browserId}
+                        sessionId={id}
+                        browserId={l.browserId}
+                        onOpenFile={(entry) => handleOpenFile(id, entry)}
+                        onOpenDirInNewTab={(entry) => handleOpenDirList(id, entry)}
+                      />
+                    ))}
+                    {/* 默认文件列表：无激活标签时显示 */}
+                    {(edit?.activeId ?? null) === null && (
                       <FileExplorer
                         sessionId={id}
                         onOpenFile={(entry) => handleOpenFile(id, entry)}
+                        onOpenDirInNewTab={(entry) => handleOpenDirList(id, entry)}
                       />
                     )}
                   </div>
@@ -253,7 +296,7 @@ export default function ContentArea() {
           onConfirm={() => {
             const c = closeConfirm;
             setCloseConfirm(null);
-            closeFile(c.sessionId, c.path);
+            closeTab(c.sessionId, c.path);
           }}
           onCancel={() => setCloseConfirm(null)}
         />

@@ -17,6 +17,8 @@ export interface ClipboardState {
   mode: ClipboardMode;
   /** 来源 sessionId */
   sessionId: string;
+  /** 来源浏览器实例 id（用于粘贴时查源条目） */
+  browserId: string;
 }
 
 export interface BrowserState {
@@ -29,6 +31,8 @@ export interface BrowserState {
   error: string | null;
   history: string[];
   historyIndex: number;
+  /** 所属会话 id（API 调用目标；一个会话可有多个浏览器实例） */
+  sessionId: string;
 }
 
 interface SftpStore {
@@ -36,19 +40,19 @@ interface SftpStore {
   /** 文件剪贴板（跨 session 共享，用于复制/剪切后粘贴） */
   clipboard: ClipboardState | null;
 
-  initBrowser: (sessionId: string) => void;
-  navigate: (sessionId: string, path: string) => Promise<void>;
-  refresh: (sessionId: string) => Promise<void>;
-  goUp: (sessionId: string) => void;
-  goBack: (sessionId: string) => void;
-  goForward: (sessionId: string) => void;
-  selectItem: (sessionId: string, path: string, mode: 'single' | 'ctrl' | 'shift') => void;
-  selectAll: (sessionId: string) => void;
-  clearSelection: (sessionId: string) => void;
-  setSort: (sessionId: string, field: SortField, asc: boolean) => void;
-  removeBrowser: (sessionId: string) => void;
+  initBrowser: (browserId: string, sessionId?: string) => void;
+  navigate: (browserId: string, path: string) => Promise<void>;
+  refresh: (browserId: string) => Promise<void>;
+  goUp: (browserId: string) => void;
+  goBack: (browserId: string) => void;
+  goForward: (browserId: string) => void;
+  selectItem: (browserId: string, path: string, mode: 'single' | 'ctrl' | 'shift') => void;
+  selectAll: (browserId: string) => void;
+  clearSelection: (browserId: string) => void;
+  setSort: (browserId: string, field: SortField, asc: boolean) => void;
+  removeBrowser: (browserId: string) => void;
   /** 设置剪贴板（复制或剪切） */
-  setClipboard: (sessionId: string, paths: string[], mode: ClipboardMode) => void;
+  setClipboard: (sessionId: string, browserId: string, paths: string[], mode: ClipboardMode) => void;
   /** 清空剪贴板 */
   clearClipboard: () => void;
 }
@@ -57,7 +61,7 @@ interface SftpStore {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const DEFAULT_BROWSER: BrowserState = {
+const DEFAULT_BROWSER: Omit<BrowserState, 'sessionId'> = {
   currentPath: '/',
   entries: [],
   selectedPaths: new Set(),
@@ -107,34 +111,37 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
   browsers: {},
   clipboard: null,
 
-  initBrowser: (sessionId) => {
+  initBrowser: (browserId, sessionId) => {
     set((s) => {
-      if (s.browsers[sessionId]) return s;
+      if (s.browsers[browserId]) return s;
       return {
-        browsers: { ...s.browsers, [sessionId]: { ...DEFAULT_BROWSER, selectedPaths: new Set() } },
+        browsers: {
+          ...s.browsers,
+          [browserId]: { ...DEFAULT_BROWSER, sessionId: sessionId ?? browserId, selectedPaths: new Set() },
+        },
       };
     });
   },
 
-  navigate: async (sessionId, path) => {
+  navigate: async (browserId, path) => {
     const store = get();
-    const browser = store.browsers[sessionId];
+    const browser = store.browsers[browserId];
     if (!browser) return;
 
     // 设置 loading
     set((s) => ({
       browsers: {
         ...s.browsers,
-        [sessionId]: { ...s.browsers[sessionId], loading: true, error: null },
+        [browserId]: { ...s.browsers[browserId], loading: true, error: null },
       },
     }));
 
     try {
-      const rawEntries = await api.fileList(sessionId, path);
+      const rawEntries = await api.fileList(browser.sessionId, path);
       const sorted = sortEntries(rawEntries, browser.sortField, browser.sortAsc);
 
       set((s) => {
-        const prev = s.browsers[sessionId];
+        const prev = s.browsers[browserId];
         if (!prev) return s;
 
         // 维护历史：截断当前位置之后的历史，追加新路径
@@ -142,7 +149,7 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
         return {
           browsers: {
             ...s.browsers,
-            [sessionId]: {
+            [browserId]: {
               ...prev,
               currentPath: path,
               entries: sorted,
@@ -158,12 +165,12 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       set((s) => {
-        const prev = s.browsers[sessionId];
+        const prev = s.browsers[browserId];
         if (!prev) return s;
         return {
           browsers: {
             ...s.browsers,
-            [sessionId]: { ...prev, loading: false, error: message },
+            [browserId]: { ...prev, loading: false, error: message },
           },
         };
       });
@@ -171,40 +178,40 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
     }
   },
 
-  refresh: async (sessionId) => {
-    const browser = get().browsers[sessionId];
+  refresh: async (browserId) => {
+    const browser = get().browsers[browserId];
     if (!browser) return;
 
     set((s) => ({
       browsers: {
         ...s.browsers,
-        [sessionId]: { ...s.browsers[sessionId], loading: true, error: null },
+        [browserId]: { ...s.browsers[browserId], loading: true, error: null },
       },
     }));
 
     try {
-      const rawEntries = await api.fileList(sessionId, browser.currentPath);
+      const rawEntries = await api.fileList(browser.sessionId, browser.currentPath);
       const sorted = sortEntries(rawEntries, browser.sortField, browser.sortAsc);
 
       set((s) => {
-        const prev = s.browsers[sessionId];
+        const prev = s.browsers[browserId];
         if (!prev) return s;
         return {
           browsers: {
             ...s.browsers,
-            [sessionId]: { ...prev, entries: sorted, loading: false, error: null },
+            [browserId]: { ...prev, entries: sorted, loading: false, error: null },
           },
         };
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       set((s) => {
-        const prev = s.browsers[sessionId];
+        const prev = s.browsers[browserId];
         if (!prev) return s;
         return {
           browsers: {
             ...s.browsers,
-            [sessionId]: { ...prev, loading: false, error: message },
+            [browserId]: { ...prev, loading: false, error: message },
           },
         };
       });
@@ -212,14 +219,14 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
     }
   },
 
-  goUp: (sessionId) => {
-    const browser = get().browsers[sessionId];
+  goUp: (browserId) => {
+    const browser = get().browsers[browserId];
     if (!browser || browser.currentPath === '/') return;
-    get().navigate(sessionId, parentPath(browser.currentPath));
+    get().navigate(browserId, parentPath(browser.currentPath));
   },
 
-  goBack: (sessionId) => {
-    const browser = get().browsers[sessionId];
+  goBack: (browserId) => {
+    const browser = get().browsers[browserId];
     if (!browser || browser.historyIndex <= 0) return;
     const newIndex = browser.historyIndex - 1;
     const targetPath = browser.history[newIndex];
@@ -228,19 +235,19 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
     set((s) => ({
       browsers: {
         ...s.browsers,
-        [sessionId]: { ...s.browsers[sessionId], loading: true, error: null },
+        [browserId]: { ...s.browsers[browserId], loading: true, error: null },
       },
     }));
 
-    api.fileList(sessionId, targetPath).then((rawEntries) => {
+    api.fileList(browser.sessionId, targetPath).then((rawEntries) => {
       set((s) => {
-        const prev = s.browsers[sessionId];
+        const prev = s.browsers[browserId];
         if (!prev) return s;
         const sorted = sortEntries(rawEntries, prev.sortField, prev.sortAsc);
         return {
           browsers: {
             ...s.browsers,
-            [sessionId]: {
+            [browserId]: {
               ...prev,
               currentPath: targetPath,
               entries: sorted,
@@ -255,20 +262,20 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
     }).catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       set((s) => {
-        const prev = s.browsers[sessionId];
+        const prev = s.browsers[browserId];
         if (!prev) return s;
         return {
           browsers: {
             ...s.browsers,
-            [sessionId]: { ...prev, loading: false, error: message },
+            [browserId]: { ...prev, loading: false, error: message },
           },
         };
       });
     });
   },
 
-  goForward: (sessionId) => {
-    const browser = get().browsers[sessionId];
+  goForward: (browserId) => {
+    const browser = get().browsers[browserId];
     if (!browser || browser.historyIndex >= browser.history.length - 1) return;
     const newIndex = browser.historyIndex + 1;
     const targetPath = browser.history[newIndex];
@@ -276,19 +283,19 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
     set((s) => ({
       browsers: {
         ...s.browsers,
-        [sessionId]: { ...s.browsers[sessionId], loading: true, error: null },
+        [browserId]: { ...s.browsers[browserId], loading: true, error: null },
       },
     }));
 
-    api.fileList(sessionId, targetPath).then((rawEntries) => {
+    api.fileList(browser.sessionId, targetPath).then((rawEntries) => {
       set((s) => {
-        const prev = s.browsers[sessionId];
+        const prev = s.browsers[browserId];
         if (!prev) return s;
         const sorted = sortEntries(rawEntries, prev.sortField, prev.sortAsc);
         return {
           browsers: {
             ...s.browsers,
-            [sessionId]: {
+            [browserId]: {
               ...prev,
               currentPath: targetPath,
               entries: sorted,
@@ -303,21 +310,21 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
     }).catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       set((s) => {
-        const prev = s.browsers[sessionId];
+        const prev = s.browsers[browserId];
         if (!prev) return s;
         return {
           browsers: {
             ...s.browsers,
-            [sessionId]: { ...prev, loading: false, error: message },
+            [browserId]: { ...prev, loading: false, error: message },
           },
         };
       });
     });
   },
 
-  selectItem: (sessionId, path, mode) => {
+  selectItem: (browserId, path, mode) => {
     set((s) => {
-      const browser = s.browsers[sessionId];
+      const browser = s.browsers[browserId];
       if (!browser) return s;
 
       const newSelected = new Set(browser.selectedPaths);
@@ -353,20 +360,20 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
       return {
         browsers: {
           ...s.browsers,
-          [sessionId]: { ...browser, selectedPaths: newSelected },
+          [browserId]: { ...browser, selectedPaths: newSelected },
         },
       };
     });
   },
 
-  selectAll: (sessionId) => {
+  selectAll: (browserId) => {
     set((s) => {
-      const browser = s.browsers[sessionId];
+      const browser = s.browsers[browserId];
       if (!browser) return s;
       return {
         browsers: {
           ...s.browsers,
-          [sessionId]: {
+          [browserId]: {
             ...browser,
             selectedPaths: new Set(browser.entries.map((e) => e.path)),
           },
@@ -375,45 +382,45 @@ export const useSftpStore = create<SftpStore>((set, get) => ({
     });
   },
 
-  clearSelection: (sessionId) => {
+  clearSelection: (browserId) => {
     set((s) => {
-      const browser = s.browsers[sessionId];
+      const browser = s.browsers[browserId];
       if (!browser) return s;
       return {
         browsers: {
           ...s.browsers,
-          [sessionId]: { ...browser, selectedPaths: new Set() },
+          [browserId]: { ...browser, selectedPaths: new Set() },
         },
       };
     });
   },
 
-  setSort: (sessionId, field, asc) => {
+  setSort: (browserId, field, asc) => {
     set((s) => {
-      const browser = s.browsers[sessionId];
+      const browser = s.browsers[browserId];
       if (!browser) return s;
       const sorted = sortEntries(browser.entries, field, asc);
       return {
         browsers: {
           ...s.browsers,
-          [sessionId]: { ...browser, entries: sorted, sortField: field, sortAsc: asc },
+          [browserId]: { ...browser, entries: sorted, sortField: field, sortAsc: asc },
         },
       };
     });
   },
 
-  removeBrowser: (sessionId) => {
+  removeBrowser: (browserId) => {
     set((s) => {
-      const { [sessionId]: _, ...rest } = s.browsers;
-      // 如果剪贴板属于被移除的 session，清空它
-      const clipboard = s.clipboard?.sessionId === sessionId ? null : s.clipboard;
+      const { [browserId]: _, ...rest } = s.browsers;
+      // 如果剪贴板属于被移除的浏览器实例，清空它
+      const clipboard = s.clipboard?.browserId === browserId ? null : s.clipboard;
       return { browsers: rest, clipboard };
     });
   },
 
-  setClipboard: (sessionId, paths, mode) => {
+  setClipboard: (sessionId, browserId, paths, mode) => {
     if (paths.length === 0) return;
-    set({ clipboard: { paths, mode, sessionId } });
+    set({ clipboard: { paths, mode, sessionId, browserId } });
   },
 
   clearClipboard: () => {

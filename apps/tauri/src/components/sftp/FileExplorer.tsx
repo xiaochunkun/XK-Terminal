@@ -22,12 +22,17 @@ import Skeleton from '../ui/Skeleton';
 
 interface FileExplorerProps {
   sessionId: string;
+  /** 浏览器实例 id；缺省等于 sessionId（默认文件列表） */
+  browserId?: string;
   /** 双击文件时的回调（用于在线编辑，任务 17） */
   onOpenFile?: (entry: FileEntry) => void;
+  /** 右键文件夹“在新标签页打开”回调 */
+  onOpenDirInNewTab?: (entry: FileEntry) => void;
 }
 
-export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProps) {
-  const browser = useSftpStore((s) => s.browsers[sessionId]);
+export default function FileExplorer({ sessionId, browserId, onOpenFile, onOpenDirInNewTab }: FileExplorerProps) {
+  const bid = browserId ?? sessionId;
+  const browser = useSftpStore((s) => s.browsers[bid]);
   const protocol = useSessionStore((s) => s.sessions[sessionId]?.protocol ?? 'ssh');
   const { initBrowser, navigate, refresh, goUp, goBack, goForward } = useSftpStore();
   const showToast = useToastStore((s) => s.show);
@@ -80,7 +85,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
   const uploadFiles = useCallback(
     async (localPaths: string[]) => {
       const currentPath = currentPathRef.current;
-      const entries = useSftpStore.getState().browsers[sessionId]?.entries ?? [];
+      const entries = useSftpStore.getState().browsers[bid]?.entries ?? [];
       const existingNames = new Set(entries.map((e) => e.name));
       const { addTransfer, updateTransfer } = useTransferStore.getState();
 
@@ -161,9 +166,9 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
       if (errorCount > 0) {
         showToast({ type: 'error', message: `${errorCount} 个文件上传失败${lastError ? ': ' + lastError : ''}` });
       }
-      await refresh(sessionId);
+      await refresh(bid);
     },
-    [sessionId, resolveConflict, refresh, showToast],
+    [sessionId, bid, resolveConflict, refresh, showToast],
   );
 
   // 拖拽上传：监听 Tauri WebView drag-drop 事件
@@ -211,8 +216,8 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
           await api.initSftp(sessionId);
         }
         if (cancelled) return;
-        initBrowser(sessionId);
-        await navigate(sessionId, '/');
+        initBrowser(bid, sessionId);
+        await navigate(bid, '/');
       } catch (err) {
         if (!cancelled) {
           const label = protocol === 'ftp' ? 'FTP' : 'SFTP';
@@ -257,11 +262,11 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
         await api.fileWrite(sessionId, path, '');
         showToast({ type: 'success', message: `已创建文件: ${trimmedName}` });
       }
-      await refresh(sessionId);
+      await refresh(bid);
     } catch (err) {
       showToast({ type: 'error', message: `创建失败: ${err instanceof Error ? err.message : String(err)}` });
     }
-  }, [buildChildPath, refresh, sessionId, showToast]);
+  }, [buildChildPath, refresh, sessionId, bid, showToast]);
 
   const handleNewFolder = useCallback(async () => {
     setCreateEntryDialog({
@@ -304,8 +309,8 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
     } else {
       showToast({ type: 'success', message: `已删除 ${toDelete.length} 个项目` });
     }
-    await refresh(sessionId);
-  }, [sessionId, browser, refresh, showToast]);
+    await refresh(bid);
+  }, [sessionId, bid, browser, refresh, showToast]);
 
   const handleDownload = useCallback(async (paths?: string[]) => {
     const toDownload = paths ?? [...(browser?.selectedPaths ?? [])];
@@ -410,11 +415,11 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
       } else {
         showToast({ type: 'success', message: `已解压 ${name}` });
       }
-      await refresh(sessionId);
+      await refresh(bid);
     } catch (err) {
       showToast({ type: 'error', message: `解压失败: ${err}` });
     }
-  }, [sessionId, browser?.currentPath, refresh, showToast]);
+  }, [sessionId, bid, browser?.currentPath, refresh, showToast]);
 
   const handleRename = useCallback((path: string, currentName: string) => {
     setRenameTarget({ path, currentName });
@@ -433,32 +438,32 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
     try {
       await api.fileRename(sessionId, path, newPath);
       showToast({ type: 'success', message: `已重命名: ${currentName} → ${trimmed}` });
-      await refresh(sessionId);
+      await refresh(bid);
     } catch (err) {
       showToast({ type: 'error', message: `重命名失败: ${err instanceof Error ? err.message : String(err)}` });
     }
-  }, [sessionId, refresh, showToast]);
+  }, [sessionId, bid, refresh, showToast]);
 
   const handleCopy = useCallback((paths: string[]) => {
     if (paths.length === 0) return;
     const { setClipboard } = useSftpStore.getState();
-    setClipboard(sessionId, paths, 'copy');
+    setClipboard(sessionId, bid, paths, 'copy');
     showToast({ type: 'success', message: `已复制 ${paths.length} 个项目` });
-  }, [sessionId, showToast]);
+  }, [sessionId, bid, showToast]);
 
   const handleCut = useCallback((paths: string[]) => {
     if (paths.length === 0) return;
     const { setClipboard } = useSftpStore.getState();
-    setClipboard(sessionId, paths, 'cut');
+    setClipboard(sessionId, bid, paths, 'cut');
     showToast({ type: 'success', message: `已剪切 ${paths.length} 个项目` });
-  }, [sessionId, showToast]);
+  }, [sessionId, bid, showToast]);
 
   const handlePaste = useCallback(async () => {
     const { clipboard, clearClipboard } = useSftpStore.getState();
     if (!clipboard || clipboard.paths.length === 0) return;
 
     const targetDir = currentPathRef.current;
-    const entries = useSftpStore.getState().browsers[sessionId]?.entries ?? [];
+    const entries = useSftpStore.getState().browsers[bid]?.entries ?? [];
     const existingNames = new Set(entries.map((e) => e.name));
 
     let successCount = 0;
@@ -496,7 +501,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
           }
           const finalTarget = targetDir === '/' ? `/${finalName}` : `${targetDir}/${finalName}`;
           // 判断是否为目录（从当前 entries 查找，或通过执行 ls 判断）
-          const srcEntry = useSftpStore.getState().browsers[clipboard.sessionId]?.entries
+          const srcEntry = useSftpStore.getState().browsers[clipboard.browserId]?.entries
             ?.find((e) => e.path === srcPath);
           const isDir = srcEntry?.is_dir ?? false;
           const cmd = isDir ? `cp -r '${srcPath}' '${finalTarget}'` : `cp '${srcPath}' '${finalTarget}'`;
@@ -525,8 +530,8 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
     if (errorCount > 0) {
       showToast({ type: 'error', message: `${errorCount} 个项目操作失败${lastError ? ': ' + lastError : ''}` });
     }
-    await refresh(sessionId);
-  }, [sessionId, refresh, showToast]);
+    await refresh(bid);
+  }, [sessionId, bid, refresh, showToast]);
 
   // ----- 渲染 -----
 
@@ -577,19 +582,20 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
         onNewFolder={handleNewFolder}
         onNewFile={handleNewFile}
         onDelete={() => handleDelete()}
-        onRefresh={() => refresh(sessionId)}
-        onGoBack={() => goBack(sessionId)}
-        onGoForward={() => goForward(sessionId)}
-        onGoUp={() => goUp(sessionId)}
+        onRefresh={() => refresh(bid)}
+        onGoBack={() => goBack(bid)}
+        onGoForward={() => goForward(bid)}
+        onGoUp={() => goUp(bid)}
       />
       <PathBreadcrumb
         currentPath={browser.currentPath}
-        onNavigate={(path) => navigate(sessionId, path)}
+        onNavigate={(path) => navigate(bid, path)}
       />
       <TransferPanel sessionId={sessionId} />
       <FileList
-        sessionId={sessionId}
+        browserId={bid}
         onOpenFile={onOpenFile}
+        onOpenDirInNewTab={onOpenDirInNewTab}
         onNewFolder={handleNewFolder}
         onNewFile={handleNewFile}
         onDelete={handleDelete}
@@ -623,7 +629,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
           onClose={() => setChmodTarget(null)}
           onDone={async () => {
             setChmodTarget(null);
-            await refresh(sessionId);
+            await refresh(bid);
           }}
         />
       )}
@@ -637,7 +643,7 @@ export default function FileExplorer({ sessionId, onOpenFile }: FileExplorerProp
           onClose={() => setCompressPaths(null)}
           onDone={async () => {
             setCompressPaths(null);
-            await refresh(sessionId);
+            await refresh(bid);
           }}
         />
       )}

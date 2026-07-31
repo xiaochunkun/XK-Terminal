@@ -73,8 +73,9 @@ function formatTime(ts: number | null): string {
 // ---------------------------------------------------------------------------
 
 interface FileListProps {
-  sessionId: string;
+  browserId: string;
   onOpenFile?: (entry: FileEntry) => void;
+  onOpenDirInNewTab?: (entry: FileEntry) => void;
   onNewFolder?: () => void;
   onNewFile?: () => void;
   onDelete?: (paths: string[]) => void;
@@ -94,8 +95,9 @@ interface FileListProps {
 // ---------------------------------------------------------------------------
 
 export default function FileList({
-  sessionId,
+  browserId,
   onOpenFile,
+  onOpenDirInNewTab,
   onNewFolder,
   onNewFile,
   onDelete,
@@ -109,7 +111,7 @@ export default function FileList({
   onCut,
   onPaste,
 }: FileListProps) {
-  const browser = useSftpStore((s) => s.browsers[sessionId]);
+  const browser = useSftpStore((s) => s.browsers[browserId]);
   const clipboard = useSftpStore((s) => s.clipboard);
   const { selectItem, selectAll, clearSelection, setSort, navigate, refresh } = useSftpStore();
 
@@ -132,33 +134,33 @@ export default function FileList({
   const handleSort = useCallback(
     (field: SortField) => {
       if (field === sortField) {
-        setSort(sessionId, field, !sortAsc);
+        setSort(browserId, field, !sortAsc);
       } else {
-        setSort(sessionId, field, true);
+        setSort(browserId, field, true);
       }
     },
-    [sessionId, sortField, sortAsc, setSort],
+    [browserId, sortField, sortAsc, setSort],
   );
 
   // 单击选中
   const handleClick = useCallback(
     (e: React.MouseEvent, entry: FileEntry) => {
       const mode = e.ctrlKey || e.metaKey ? 'ctrl' : e.shiftKey ? 'shift' : 'single';
-      selectItem(sessionId, entry.path, mode);
+      selectItem(browserId, entry.path, mode);
     },
-    [sessionId, selectItem],
+    [browserId, selectItem],
   );
 
   // 双击 → 目录进入 / 文件编辑
   const handleDoubleClick = useCallback(
     (entry: FileEntry) => {
       if (entry.is_dir) {
-        navigate(sessionId, entry.path);
+        navigate(browserId, entry.path);
       } else {
         onOpenFile?.(entry);
       }
     },
-    [sessionId, navigate, onOpenFile],
+    [browserId, navigate, onOpenFile],
   );
 
   // 文件项右键菜单
@@ -168,11 +170,11 @@ export default function FileList({
       e.stopPropagation();
       // 如果右键的条目不在选中集里，先选中它
       if (!selectedPaths.has(entry.path)) {
-        selectItem(sessionId, entry.path, 'single');
+        selectItem(browserId, entry.path, 'single');
       }
       setCtxMenu({ x: e.clientX, y: e.clientY, type: 'entry', entry });
     },
-    [sessionId, selectedPaths, selectItem],
+    [browserId, selectedPaths, selectItem],
   );
 
   // 空白区域右键菜单
@@ -180,10 +182,10 @@ export default function FileList({
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (e.target !== e.currentTarget) return;
       e.preventDefault();
-      clearSelection(sessionId);
+      clearSelection(browserId);
       setCtxMenu({ x: e.clientX, y: e.clientY, type: 'directory' });
     },
-    [sessionId, clearSelection],
+    [browserId, clearSelection],
   );
 
 
@@ -193,7 +195,7 @@ export default function FileList({
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === 'a') {
         e.preventDefault();
-        selectAll(sessionId);
+        selectAll(browserId);
       } else if (mod && e.key === 'c' && onCopy) {
         const sel = [...selectedPaths];
         if (sel.length > 0) {
@@ -211,7 +213,7 @@ export default function FileList({
         onPaste();
       }
     },
-    [sessionId, selectedPaths, selectAll, onCopy, onCut, onPaste, clipboard],
+    [browserId, selectedPaths, selectAll, onCopy, onCut, onPaste, clipboard],
   );
 
   // 构建右键菜单项
@@ -242,7 +244,7 @@ export default function FileList({
           label: '刷新',
           icon: IconRefresh,
           onClick: () => {
-            void refresh(sessionId);
+            void refresh(browserId);
           },
         },
       ];
@@ -252,13 +254,20 @@ export default function FileList({
     const selected = [...selectedPaths];
     return [
       ...(entry.is_dir
-        ? [{
-            label: '打开',
-            icon: IconFolder,
-            onClick: () => navigate(sessionId, entry.path),
-          }]
+        ? [
+            {
+              label: '打开',
+              icon: IconFolder,
+              onClick: () => navigate(browserId, entry.path),
+            },
+            ...(onOpenDirInNewTab ? [{
+              label: '在新标签页打开',
+              icon: IconFolder,
+              onClick: () => onOpenDirInNewTab(entry),
+            }] : []),
+          ]
         : (() => {
-            const allEntries = useSftpStore.getState().browsers[sessionId]?.entries ?? [];
+            const allEntries = useSftpStore.getState().browsers[browserId]?.entries ?? [];
             const targets = selected.length > 0
               ? allEntries.filter((en) => selected.includes(en.path) && !en.is_dir)
               : [entry];
@@ -344,7 +353,7 @@ export default function FileList({
         onClick: () => onDelete?.(selected.length > 0 ? selected : [entry.path]),
       },
     ];
-  }, [ctxMenu, selectedPaths, sessionId, navigate, refresh, onOpenFile, onDownload, onNewFolder, onNewFile, onDelete, onTransfer, onCompress, onDecompress, onChmod, onRename, onCopy, onCut, onPaste, clipboard]);
+  }, [ctxMenu, selectedPaths, browserId, navigate, refresh, onOpenFile, onOpenDirInNewTab, onDownload, onNewFolder, onNewFile, onDelete, onTransfer, onCompress, onDecompress, onChmod, onRename, onCopy, onCut, onPaste, clipboard]);
 
 
   // 排序箭头
